@@ -109,11 +109,11 @@
               </svg>
               화면 초기화
             </button>
-            <button class="sidebar-button">
+            <button class="sidebar-button" @click="toggleImage">
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="button-icon">
                 <path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/>
               </svg>
-              Placeholder I
+              {{ buttonLabel }}
             </button>
             <button class="sidebar-button">
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="button-icon">
@@ -121,9 +121,19 @@
               </svg>
               Placeholder II
             </button>
+              <!-- 결과 출력 위치  -->
+              <div>
+                <p>Image type: {{ currentFile?.result?.imgType || 'N/A' }}</p>
+                <p>Detected AFFs: {{ currentFile?.result?.affCount ?? 'N/A' }}</p>
+              <!-- 부위 확인 버튼 -->
+              <div>
+        </div>
+              </div>
+          
           </div>
         </div>
       </div>
+    
     </div>
   </BaseView>
 </template>
@@ -134,7 +144,10 @@
 import {ref, onMounted, computed, watch, nextTick, onUnmounted} from 'vue';
 import BaseView from "../BaseView.vue";
 import * as dicomParser from 'dicom-parser';
+import axios from 'axios'; // 추가
 
+
+ 
 // --- 타입 정의 ---
 interface UploadedFile {
   file: File;
@@ -144,12 +157,18 @@ interface UploadedFile {
   dicomTags?: Record<string, { value: any; vr: string; length: number; position: number }>;
   dicomPixelData?: Uint8Array;
   dicomImageFrames?: ImageData[];
+  result?: {
+    imgType: string;
+    affCount: number;
+    resultImageUrl: string;
+  };
 }
 
 // --- 반응형 상태 변수들 ---
 const fileListScrollContainer = ref<HTMLDivElement | null>(null); // 새로 추가할 ref
 
-const isDragging = ref(false);
+
+
 const isLoading = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
 const imageCanvas = ref<HTMLCanvasElement | null>(null);
@@ -170,7 +189,6 @@ const currentFileType = computed(() => currentFile.value?.type || null);
 const fileInfo = computed(() => currentFile.value?.info || null);
 const dicomTags = computed(() => currentFile.value?.dicomTags || {});
 const dicomImageFrames = computed(() => currentFile.value?.dicomImageFrames || []);
-
 const currentDicomFrame = ref(0); // 현재 DICOM 파일 내의 프레임 인덱스
 const totalDicomFrames = computed(() => dicomImageFrames.value.length); // 현재 DICOM 파일의 총 프레임 수
 
@@ -246,10 +264,15 @@ const handleFiles = async (files: File[]) => {
         continue;
       }
       uploadedFiles.value.push(newFile);
-    } catch (error) {
-      console.error(`파일 "${file.name}" 처리 중 오류 발생:`, error);
-      alert(`파일 "${file.name}" 처리 중 오류가 발생했습니다: ${error.message || error}`);
-    }
+    } catch (error: unknown) { // catch문 수정
+  if (error instanceof Error) {
+    console.error(`파일 "${file.name}" 처리 중 오류 발생:`, error);
+    alert(`파일 "${file.name}" 처리 중 오류가 발생했습니다: ${error.message}`);
+  } else {
+    console.error(`파일 "${file.name}" 처리 중 예상치 못한 오류 발생:`, error);
+    alert(`파일 "${file.name}" 처리 중 예상치 못한 오류가 발생했습니다: ${error}`);
+  }
+}
   }
 
   if (uploadedFiles.value.length > 0 && currentFileIndex.value === null) {
@@ -289,7 +312,7 @@ const selectFile = async (index: number) => {
   const fileToLoad = uploadedFiles.value[index];
 
   if (fileToLoad.type === 'image') {
-    await loadImageFile(fileToLoad.data);
+    await loadImageFile(fileToLoad.data, fileToLoad.info.type);
   } else if (fileToLoad.type === 'dicom') {
     if (fileToLoad.dicomImageFrames && fileToLoad.dicomImageFrames.length > 0) {
       renderDicomFrame(currentDicomFrame.value);
@@ -300,7 +323,51 @@ const selectFile = async (index: number) => {
     }
   }
   isLoading.value = false;
+  isShowingResultImage.value = false; // 버튼 초기화
 };
+
+
+// 백엔드로 파일 전송 
+const isResultReady = ref(false);  // 백엔드 처리 완료 여부
+const resultImageUrl = ref<string | undefined>(undefined); // 백엔드에서 받은 이미지 URL
+const imgType = ref<string>('');                 // 이미지 타입
+const affCount = ref<number | null>(null);               // 검출 개수
+const visible = ref(false);
+const uploadFileToBackend = async (): Promise<void> => {
+  if (!currentFile.value) return;
+
+  const formData = new FormData();
+  formData.append('file', currentFile.value.file); 
+
+  try {
+    const response = await axios.post<{ 
+      imgtype: string;
+      aff_count: number;
+      result_image: string;
+    }>('http://localhost:8000/upload/predict', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
+    currentFile.value.result = {
+      imgType : response.data.imgtype,
+      affCount : response.data.aff_count,
+      resultImageUrl : `http://localhost:8000/${response.data.result_image}`
+    }
+    
+  } catch (error) {
+    console.error('업로드 실패:', error);
+    alert('업로드 중 오류가 발생했습니다.');
+  }
+  isResultReady.value = true
+
+  if (currentFile.value?.result?.resultImageUrl) {
+  await loadImageFile(currentFile.value.result.resultImageUrl);
+}
+
+};
+
+
+
+
 
 const removeFile = (index: number) => {
   if (confirm(`"${uploadedFiles.value[index].info.name}" 파일을 목록에서 제거하시겠습니까?`)) {
@@ -320,59 +387,254 @@ const removeFile = (index: number) => {
 
 
 // --- 이미지 파일 로드 및 렌더링 ---
-const loadImageFile = async (arrayBuffer: ArrayBuffer) => {
-  return new Promise<void>((resolve, reject) => {
-    if (!imageCanvas.value) {
-      reject(new Error('Canvas element not available.'));
-      return;
-    }
 
-    const blob = new Blob([arrayBuffer], { type: currentFile.value?.info.type });
-    const imageUrl = URL.createObjectURL(blob);
+
+const currentImage = ref<HTMLImageElement | null>(null);
+
+// --- 캔버스 초기화 및 이미지 로드 ---
+type ImageSource = ArrayBuffer | string;
+let scale = ref(1);
+let offsetX = ref(0);
+let offsetY = ref(0);
+const isDragging = ref(false);
+
+
+let MIN_SCALE = 1;
+let MAX_SCALE = 5;
+
+interface ImageState {
+  img: HTMLImageElement;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+} // 이미지 상태 저장
+
+const images = ref<ImageState[]>([]);
+const currentIndex = ref<number>(0);
+const ZOOM_SENSITIVITY = 0.0008; // 휠 확대/축소 민감도
+const PAN_SENSITIVITY = 1;       // 패닝 민감도 (1: 원래, <1 느리게, >1 빠르게)
+
+// --- loadImageFile 함수 ---
+const loadImageFile = async (source: ImageSource, type?: string) => {
+  return new Promise<void>((resolve, reject) => {
+    if (!imageCanvas.value) return reject(new Error('Canvas not available'));
 
     const img = new Image();
+    if (typeof source === 'string') {
+      img.crossOrigin = 'anonymous';
+      img.src = source;
+    } else {
+      const blob = new Blob([source], { type: type || 'image/png' });
+      const imageUrl = URL.createObjectURL(blob);
+      img.src = imageUrl;
+      img.onload = () => URL.revokeObjectURL(imageUrl);
+    }
+
     img.onload = () => {
-      const ctx = imageCanvas.value?.getContext('2d');
-      if (ctx && imageCanvas.value) {
-        imageCanvas.value.width = img.naturalWidth;
-        imageCanvas.value.height = img.naturalHeight;
+      currentImage.value = img;
 
-        const container = imageCanvas.value.parentElement;
-        const containerWidth = container ? container.clientWidth : window.innerWidth * 0.9;
-        const containerHeight = container ? container.clientHeight : window.innerHeight;
-
-        const aspectRatio = img.naturalWidth / img.naturalHeight;
-        let drawWidth = containerWidth;
-        let drawHeight = containerWidth / aspectRatio;
-
-        if (drawHeight > containerHeight) {
-          drawHeight = containerHeight;
-          drawWidth = containerHeight * aspectRatio;
-        }
-
-        imageCanvas.value.style.width = `${drawWidth}px`;
-        imageCanvas.value.style.height = `${drawHeight}px`;
-        imageCanvas.value.style.objectFit = 'contain';
-
-        ctx.clearRect(0, 0, imageCanvas.value.width, imageCanvas.value.height);
-        ctx.drawImage(img, 0, 0, imageCanvas.value.width, imageCanvas.value.height);
-
-        URL.revokeObjectURL(imageUrl);
-        resolve();
+      // --- 이전 상태 복원 또는 새 상태 생성 ---
+      let state = images.value.find(i => i.img.src === img.src);
+      if (state) {
+        currentIndex.value = images.value.indexOf(state);
       } else {
-        reject(new Error('Canvas context not available or canvas is null.'));
+        state = { img, scale: 1, offsetX: 0, offsetY: 0 };
+        images.value.push(state);
+        currentIndex.value = images.value.length - 1;
       }
+
+      // --- canvas 픽셀 크기 설정 ---
+      imageCanvas.value!.width = img.naturalWidth;
+      imageCanvas.value!.height = img.naturalHeight;
+
+      // --- CSS 화면 표시 크기 ---
+      const container = imageCanvas.value!.parentElement;
+      const containerWidth = container ? container.clientWidth : window.innerWidth * 0.9;
+      const containerHeight = container ? container.clientHeight : window.innerHeight;
+      const aspectRatio = img.naturalWidth / img.naturalHeight;
+
+      let displayWidth = containerWidth;
+      let displayHeight = containerWidth / aspectRatio;
+      if (displayHeight > containerHeight) {
+        displayHeight = containerHeight;
+        displayWidth = containerHeight * aspectRatio;
+      }
+
+      imageCanvas.value!.style.width = `${displayWidth}px`;
+      imageCanvas.value!.style.height = `${displayHeight}px`;
+      imageCanvas.value!.style.objectFit = 'contain';
+
+      draw();
+      enableWheelZoom();
+      enablePan();
+      resolve();
     };
 
-    img.onerror = (error) => {
-      console.error('이미지 로드 오류:', error);
-      URL.revokeObjectURL(imageUrl);
-      reject(new Error('Image failed to load.'));
-    };
-    img.src = imageUrl;
+    img.onerror = (err) => reject(err);
   });
 };
+// --- draw 함수 ---
+const draw = () => {
+  if (!imageCanvas.value || !currentImage.value) return;
+  const ctx = imageCanvas.value.getContext('2d');
+  if (!ctx) return;
 
+  ctx.clearRect(0, 0, imageCanvas.value.width, imageCanvas.value.height);
+  ctx.save();
+
+  const state = images.value[currentIndex.value];
+  if (!state) return;
+
+  const drawX = state.scale <= 1
+    ? (imageCanvas.value.width - state.img.naturalWidth) / 2
+    : state.offsetX;
+  const drawY = state.scale <= 1
+    ? (imageCanvas.value.height - state.img.naturalHeight) / 2
+    : state.offsetY;
+
+  ctx.translate(drawX, drawY);
+  ctx.scale(state.scale, state.scale);
+  ctx.drawImage(state.img, 0, 0, state.img.naturalWidth, state.img.naturalHeight);
+  ctx.restore();
+};
+
+
+// --- 휠 줌 기능  ---
+
+let wheelZoomInitialized = false;
+const enableWheelZoom = () => {
+  if (!imageCanvas.value || wheelZoomInitialized) return;
+  wheelZoomInitialized = true;
+
+  imageCanvas.value.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const state = images.value[currentIndex.value];
+    if (!state) return;
+
+    const rect = imageCanvas.value!.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    const imgCoordX = (mx - state.offsetX) / state.scale;
+    const imgCoordY = (my - state.offsetY) / state.scale;
+
+    let newScale = state.scale * (1 - e.deltaY * ZOOM_SENSITIVITY);
+    newScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, newScale));
+    state.scale = newScale;
+
+    state.offsetX = mx - imgCoordX * state.scale;
+    state.offsetY = my - imgCoordY * state.scale;
+
+    // 이동 제한
+    const imgWidth = state.img.naturalWidth * state.scale;
+    const imgHeight = state.img.naturalHeight * state.scale;
+    const minX = imageCanvas.value!.width - imgWidth;
+    const minY = imageCanvas.value!.height - imgHeight;
+    if (state.offsetX > 0) state.offsetX = 0;
+    if (state.offsetY > 0) state.offsetY = 0;
+    if (state.offsetX < minX) state.offsetX = minX;
+    if (state.offsetY < minY) state.offsetY = minY;
+
+    draw();
+  }, { passive: false });
+};
+
+
+// --- 마우스 드래그 팬 기능  ---
+
+let panInitialized = false;
+const enablePan = () => {
+  if (!imageCanvas.value || panInitialized) return;
+  panInitialized = true;
+
+  let lastMouseX = 0;
+  let lastMouseY = 0;
+
+  imageCanvas.value!.addEventListener('mousedown', (e) => {
+    const state = images.value[currentIndex.value];
+    if (!state || state.scale <= 1) return;
+    isDragging.value = true;
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+  });
+
+  imageCanvas.value!.addEventListener('mousemove', (e) => {
+    const state = images.value[currentIndex.value];
+    if (!isDragging.value || !state || state.scale <= 1) return;
+
+    const dx = (e.clientX - lastMouseX) * PAN_SENSITIVITY;
+    const dy = (e.clientY - lastMouseY) * PAN_SENSITIVITY;
+
+    state.offsetX += dx;
+    state.offsetY += dy;
+
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+
+    // 이동 제한
+    const imgWidth = state.img.naturalWidth * state.scale;
+    const imgHeight = state.img.naturalHeight * state.scale;
+    const minX = imageCanvas.value!.width - imgWidth;
+    const minY = imageCanvas.value!.height - imgHeight;
+    if (state.offsetX > 0) state.offsetX = 0;
+    if (state.offsetY > 0) state.offsetY = 0;
+    if (state.offsetX < minX) state.offsetX = minX;
+    if (state.offsetY < minY) state.offsetY = minY;
+
+    draw();
+  });
+
+  imageCanvas.value!.addEventListener('mouseup', () => { isDragging.value = false; });
+  imageCanvas.value!.addEventListener('mouseleave', () => { isDragging.value = false; });
+};
+
+
+
+
+// 버튼 텍스트 계산
+const isShowingResultImage = ref(false);
+const isProcessing = ref(false); // 분석 중 상태
+const buttonLabel = ref(computed(() => isShowingResultImage.value ? '원본 보기' : '분석 하기'));
+
+const toggleImage = async () => {
+  if (!currentFile.value) return;
+
+  // 분석 중이면 클릭 무시
+  if (isProcessing.value) return;
+
+  if (!isShowingResultImage.value) {
+    if (currentFile.value.result?.resultImageUrl) {
+      // 이미 분석 완료된 경우
+      await loadImageFile(currentFile.value.result.resultImageUrl);
+      isShowingResultImage.value = true;
+    } else {
+      // 분석 중 상태 표시
+      isProcessing.value = true;
+
+      try {
+        // 백엔드 업로드 및 결과 받기
+        await uploadFileToBackend();
+
+        if (currentFile.value.result?.resultImageUrl) {
+          // 결과 자동 로드
+          await loadImageFile(currentFile.value.result.resultImageUrl);
+          isShowingResultImage.value = true;
+        }
+      } catch (error) {
+        console.error('분석 실패:', error);
+        alert('분석 중 오류가 발생했습니다.');
+      } finally {
+        isProcessing.value = false;
+      }
+    }
+  } else {
+    // 원본 보기
+    const file = currentFile.value.file;
+    const arrayBuffer = await file.arrayBuffer();
+    await loadImageFile(arrayBuffer, file.type);
+    isShowingResultImage.value = false;
+  }
+};
 // --- DICOM 파일 파싱 및 렌더링 ---
 function getDicomNumber(tag: any, defaultValue: number): number {
   if (!tag || tag.value == null) return defaultValue;
@@ -418,7 +680,7 @@ const parseDicomFile = async (uploadedFileEntry: UploadedFile) => {
       }
       tags[tag] = {
         value: value,
-        vr: element.vr,
+        vr: element.vr ?? "UN", // 수정
         length: element.length,
         position: element.dataOffset,
       };
@@ -588,6 +850,7 @@ watch(currentDicomFrame, (newFrame) => {
 
 
 // 뷰어 초기화
+
 const resetViewer = () => {
   uploadedFiles.value = [];
   currentFileIndex.value = null;
@@ -596,27 +859,34 @@ const resetViewer = () => {
 };
 
 const resetCanvas = () => {
-  if (imageCanvas.value) {
-    const ctx = imageCanvas.value.getContext('2d');
-    if (ctx) {
-      ctx.clearRect(0, 0, imageCanvas.value.width, imageCanvas.value.height);
-      imageCanvas.value.width = 0;
-      imageCanvas.value.height = 0;
-      imageCanvas.value.style.width = '0px';
-      imageCanvas.value.style.height = '0px';
-    }
-  }
+  if (!imageCanvas.value) return;
+  const ctx = imageCanvas.value.getContext("2d");
+  if (ctx) ctx.clearRect(0, 0, imageCanvas.value.width, imageCanvas.value.height);
+
+  // canvas 기본 크기 유지
+  imageCanvas.value.width = 800;
+  imageCanvas.value.height = 600;
+  imageCanvas.value.style.width = '800px';
+  imageCanvas.value.style.height = '600px';
+
+  // scale / offset 초기화
+  scale.value = 1;
+  offsetX.value = 0;
+  offsetY.value = 0;
+
+  draw();
 };
 
 // 상태 변수 초기화
 const resetState = () => {
   isLoading.value = false;
   currentDicomFrame.value = 0;
-  if (fileInput.value) {
-    fileInput.value.value = '';
-  }
-};
 
+  wheelZoomInitialized = false; // ← 초기화
+  panInitialized = false;       // ← 초기화
+
+  if (fileInput.value) fileInput.value.value = '';
+};
 // 바이트를 읽기 쉬운 형식으로 변환
 const formatBytes = (bytes: number, decimals = 2) => {
   if (bytes === 0) return '0 Bytes';
@@ -666,8 +936,8 @@ onUnmounted(() => {
 }
 
 .dicom-viewer-container.drag-over {
-  border-color: #ff4500; /* JBUH 강조 색상 */
-  background-color: rgba(255, 69, 0, 0.1); /* 드래그 오버 시 배경 강조 */
+  border-color: None; /* JBUH 강조 색상(None으로 수정) */ 
+  background-color: None; /* 드래그 오버 시 배경 강조 */
 }
 
 /* 드롭 존 메시지 */
@@ -1102,5 +1372,35 @@ onUnmounted(() => {
   .file-info-area {
     margin-bottom: 20px;
   }
+}
+
+/* 화면 전체를 덮는 오버레이 */
+.modal-content {
+  position: relative;
+  width: 90vw;
+  height: 90vh;
+  background: #000;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.dicom-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.close-btn {
+  position: absolute;
+  top: 10px; right: 10px;
+  background: transparent;
+  color: white;
+  border: none;
+  font-size: 24px;
+  cursor: pointer;
+}
+
+.overlay-canvas {
+  background-color: black;
 }
 </style>
