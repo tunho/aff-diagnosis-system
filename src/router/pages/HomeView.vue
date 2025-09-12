@@ -1,5 +1,7 @@
 <template>
   <BaseView>
+
+
     <div
         class="dicom-viewer-container"
         @dragover.prevent="onDragOver"
@@ -25,123 +27,49 @@
         <p>파일 로딩 중...</p>
       </div>
 
-      <div v-if="uploadedFiles.length > 0" class="viewer-layout">
-        <div class="viewer-main-area" :class="{
-          'loaded': fileLoaded
-        }">
-          <canvas ref="imageCanvas" class="image-canvas"></canvas>
-          <div v-if="fileLoaded" class="dicom-nav-overlay">
-            <button @click="prevFile" :disabled="currentFileIndex === 0 && currentDicomFrame === 0" class="nav-button">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="nav-icon">
-                <path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/>
-              </svg>
-            </button>
-            <span class="frame-indicator">
-              <span v-if="currentFileType === 'dicom' && totalDicomFrames > 1">
-                {{ currentDicomFrame + 1 }} / {{ totalDicomFrames }} ({{ currentFileDisplayIndex }} / {{ totalUploadedFiles }})
-              </span>
-              <span v-else>
-                {{ currentFileDisplayIndex }} / {{ totalUploadedFiles }}
-              </span>
-            </span>
-            <button @click="nextFile" :disabled="currentFileIndex === totalUploadedFiles - 1 && currentDicomFrame === totalDicomFrames - 1" class="nav-button">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="nav-icon">
-                <path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6z"/>
-              </svg>
-            </button>
-          </div>
-        </div>
 
-        <div class="viewer-sidebar">
-          <div class="file-list-area">
-            <h2>업로드된 파일</h2>
-            <div ref="fileListScrollContainer" class="file-list-scroll-container">
-              <div
-                  v-for="(file, index) in uploadedFiles"
-                  :key="index"
-                  class="file-list-item"
-                  :class="{ 'active': index === currentFileIndex }"
-                  @click="selectFile(index)"
-              >
-                {{ file.info.name }}
-                <button @click.stop="removeFile(index)" class="remove-file-button">
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="remove-icon">
-                    <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
-                  </svg>
-                </button>
-              </div>
-            </div>
-          </div>
-          <div class="file-info-area">
-            <h2>파일 정보</h2>
-            <div v-if="currentFile" class="info-scroll-container">
-              <div v-if="currentFileType === 'image'">
-                <p><strong>파일명:</strong> {{ fileInfo?.name || '' }}</p>
-                <p><strong>파일 크기:</strong> {{ formatBytes(fileInfo?.size || 0) }}</p>
-                <p><strong>파일 타입:</strong> {{ fileInfo?.type || 'N/A' }}</p>
-              </div>
-              <div v-else-if="currentFileType === 'dicom'">
-                <p><strong>파일이름:</strong> {{ currentFile.info.name }}</p>
-                <p><strong>환자 ID:</strong> {{ dicomTags['x00100020']?.value || 'N/A' }}</p>
-                <p><strong>환자 이름:</strong> {{ dicomTags['x00100010']?.value || 'N/A' }}</p>
-                <p><strong>생년월일:</strong> {{ dicomTags['x00100030']?.value || 'N/A' }}</p>
-                <p><strong>성별:</strong> {{ dicomTags['x00100040']?.value || 'N/A' }}</p>
-                <p><strong>연구 ID:</strong> {{ dicomTags['x0020000D']?.value || 'N/A' }}</p>
-                <p><strong>시리즈 ID:</strong> {{ dicomTags['x0020000E']?.value || 'N/A' }}</p>
-                <p><strong>영상 수:</strong> {{ dicomTags['x00280008']?.value || totalDicomFrames }}</p>
-                <p><strong>모달리티:</strong> {{ dicomTags['x00080060']?.value || 'N/A' }}</p>
-                <p><strong>전송 문법:</strong> {{ dicomTags['x00020010']?.value || 'N/A' }}</p>
-                <p><strong>픽셀 데이터:</strong> (0x7FE00010)</p>
-                <details>
-                  <summary>모든 DICOM 태그 보기</summary>
-                  <pre class="detailed-json">{{ JSON.stringify(dicomTags, null, 2) }}</pre>
-                </details>
-              </div>
-            </div>
-            <div v-else class="info-scroll-container">
-              <p>파일을 선택하거나 업로드하세요.</p>
-            </div>
-          </div>
-          <div class="action-buttons-area">
-            <button @click="resetViewer" class="sidebar-button primary">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="button-icon">
-                <path d="M12 5V2L7 7l5 5V9c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/>
-              </svg>
-              화면 초기화
-            </button>
-            <button class="sidebar-button" @click="toggleImage">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="button-icon">
-                <path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/>
-              </svg>
-              {{ buttonLabel }}
-            </button>
-            <button class="sidebar-button">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="button-icon">
-                <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
-              </svg>
-              Placeholder II
-            </button>
-              <!-- 결과 출력 위치  -->
-              <div>
-                <p>Image type: {{ currentFile?.result?.imgType || 'N/A' }}</p>
-                <p>Detected AFFs: {{ currentFile?.result?.affCount ?? 'N/A' }}</p>
-              <!-- 부위 확인 버튼 -->
-              <div>
-        </div>
-              </div>
-          
-          </div>
-        </div>
+      <div v-if="uploadedFiles.length > 0" class="viewer-layout">
+
+        <ViewerCanvas
+            :current-file="currentFile"
+            :isShowingResultImage="isShowingResultImage"  
+            :current-dicom-frame="currentDicomFrame"
+            :current-file-type="currentFileType"
+            :current-file-display-index="currentFileDisplayIndex"
+            :total-uploaded-files="totalUploadedFiles"
+            :total-dicom-frames="totalDicomFrames"
+            @prev-file="prevFile"
+            @next-file="nextFile"
+        >
+        </ViewerCanvas>
+        <ViewerSidebar
+            :uploadedFiles = "uploadedFiles"
+            :currentFileIndex = "currentFileIndex"
+            :currentFile = "currentFile" 
+            :fileInfo = "fileInfo" 
+            :dicomTags = "dicomTags" 
+            :currentDicomFrame = "currentDicomFrame"
+            :totalDicomFrames = "totalDicomFrames"
+            :isShowingResultImage = "!!currentFile?.result?.resultImageUrl"
+            @select-file="selectFile"
+            @remove-file="removeFile"
+            @reset-viewer="resetViewer"
+            @toggle-image="toggleImage" >
+
+        </ViewerSidebar>
+/>
+        
+        
       </div>
     
     </div>
   </BaseView>
 </template>
 
-
-
 <script setup lang="ts">
 import {ref, onMounted, computed, watch, nextTick, onUnmounted} from 'vue';
+import ViewerSidebar from '../../components/ViewerSidebar.vue';
+import ViewerCanvas from '../../components/ViewerCanvas.vue';
 import BaseView from "../BaseView.vue";
 import * as dicomParser from 'dicom-parser';
 import axios from 'axios'; // 추가
@@ -165,13 +93,11 @@ interface UploadedFile {
 }
 
 // --- 반응형 상태 변수들 ---
-const fileListScrollContainer = ref<HTMLDivElement | null>(null); // 새로 추가할 ref
 
-
-
+const isDragging = ref(false);
 const isLoading = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
-const imageCanvas = ref<HTMLCanvasElement | null>(null);
+//const imageCanvas = ref<HTMLCanvasElement | null>(null);
 
 const uploadedFiles = ref<UploadedFile[]>([]);
 const currentFileIndex = ref<number | null>(null);
@@ -282,14 +208,6 @@ const handleFiles = async (files: File[]) => {
 
 };
 
-watch(currentFileIndex, (newIndex) => {
-  nextTick(); // DOM 업데이트를 기다림
-  const offset = Math.max(((currentFileIndex.value || 1) - 3) / uploadedFiles.value.length, 0);
-  if (fileListScrollContainer.value) {
-    fileListScrollContainer.value.scrollTop = fileListScrollContainer.value.scrollHeight * offset;
-  }
-});
-
 const readFileAsArrayBuffer = (file: File): Promise<ArrayBuffer> => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -300,32 +218,14 @@ const readFileAsArrayBuffer = (file: File): Promise<ArrayBuffer> => {
 };
 
 // --- 파일 선택 및 제거 ---
-const selectFile = async (index: number) => {
+const selectFile = (index: number) => {
   if (index < 0 || index >= uploadedFiles.value.length) return;
 
-  isLoading.value = true;
+  // 역할 축소: 오직 상태(index) 변경만 책임집니다.
   currentFileIndex.value = index;
-  currentDicomFrame.value = 0; // 새 파일 선택 시 DICOM 프레임 초기화
-
-  await nextTick(); // DOM 업데이트 대기 (캔버스 존재 확인 위함)
-
-  const fileToLoad = uploadedFiles.value[index];
-
-  if (fileToLoad.type === 'image') {
-    await loadImageFile(fileToLoad.data, fileToLoad.info.type);
-  } else if (fileToLoad.type === 'dicom') {
-    if (fileToLoad.dicomImageFrames && fileToLoad.dicomImageFrames.length > 0) {
-      renderDicomFrame(currentDicomFrame.value);
-    } else {
-      console.warn("DICOM 이미지 프레임이 없습니다. 다시 파싱을 시도합니다.");
-      await parseDicomFile(fileToLoad); // 다시 파싱하여 프레임 생성
-      renderDicomFrame(currentDicomFrame.value);
-    }
-  }
-  isLoading.value = false;
-  isShowingResultImage.value = false; // 버튼 초기화
+  currentDicomFrame.value = 0; 
+  isShowingResultImage.value = false;
 };
-
 
 // 백엔드로 파일 전송 
 const isResultReady = ref(false);  // 백엔드 처리 완료 여부
@@ -359,13 +259,7 @@ const uploadFileToBackend = async (): Promise<void> => {
   }
   isResultReady.value = true
 
-  if (currentFile.value?.result?.resultImageUrl) {
-  await loadImageFile(currentFile.value.result.resultImageUrl);
-}
-
 };
-
-
 
 
 
@@ -385,253 +279,34 @@ const removeFile = (index: number) => {
   }
 };
 
-
-// --- 이미지 파일 로드 및 렌더링 ---
-
-
-const currentImage = ref<HTMLImageElement | null>(null);
-
-// --- 캔버스 초기화 및 이미지 로드 ---
-type ImageSource = ArrayBuffer | string;
-let scale = ref(1);
-let offsetX = ref(0);
-let offsetY = ref(0);
-const isDragging = ref(false);
-
-
-let MIN_SCALE = 1;
-let MAX_SCALE = 5;
-
-interface ImageState {
-  img: HTMLImageElement;
-  scale: number;
-  offsetX: number;
-  offsetY: number;
-} // 이미지 상태 저장
-
-const images = ref<ImageState[]>([]);
-const currentIndex = ref<number>(0);
-const ZOOM_SENSITIVITY = 0.0008; // 휠 확대/축소 민감도
-const PAN_SENSITIVITY = 1;       // 패닝 민감도 (1: 원래, <1 느리게, >1 빠르게)
-
-// --- loadImageFile 함수 ---
-const loadImageFile = async (source: ImageSource, type?: string) => {
-  return new Promise<void>((resolve, reject) => {
-    if (!imageCanvas.value) return reject(new Error('Canvas not available'));
-
-    const img = new Image();
-    if (typeof source === 'string') {
-      img.crossOrigin = 'anonymous';
-      img.src = source;
-    } else {
-      const blob = new Blob([source], { type: type || 'image/png' });
-      const imageUrl = URL.createObjectURL(blob);
-      img.src = imageUrl;
-      img.onload = () => URL.revokeObjectURL(imageUrl);
-    }
-
-    img.onload = () => {
-      currentImage.value = img;
-
-      // --- 이전 상태 복원 또는 새 상태 생성 ---
-      let state = images.value.find(i => i.img.src === img.src);
-      if (state) {
-        currentIndex.value = images.value.indexOf(state);
-      } else {
-        state = { img, scale: 1, offsetX: 0, offsetY: 0 };
-        images.value.push(state);
-        currentIndex.value = images.value.length - 1;
-      }
-
-      // --- canvas 픽셀 크기 설정 ---
-      imageCanvas.value!.width = img.naturalWidth;
-      imageCanvas.value!.height = img.naturalHeight;
-
-      // --- CSS 화면 표시 크기 ---
-      const container = imageCanvas.value!.parentElement;
-      const containerWidth = container ? container.clientWidth : window.innerWidth * 0.9;
-      const containerHeight = container ? container.clientHeight : window.innerHeight;
-      const aspectRatio = img.naturalWidth / img.naturalHeight;
-
-      let displayWidth = containerWidth;
-      let displayHeight = containerWidth / aspectRatio;
-      if (displayHeight > containerHeight) {
-        displayHeight = containerHeight;
-        displayWidth = containerHeight * aspectRatio;
-      }
-
-      imageCanvas.value!.style.width = `${displayWidth}px`;
-      imageCanvas.value!.style.height = `${displayHeight}px`;
-      imageCanvas.value!.style.objectFit = 'contain';
-
-      draw();
-      enableWheelZoom();
-      enablePan();
-      resolve();
-    };
-
-    img.onerror = (err) => reject(err);
-  });
-};
-// --- draw 함수 ---
-const draw = () => {
-  if (!imageCanvas.value || !currentImage.value) return;
-  const ctx = imageCanvas.value.getContext('2d');
-  if (!ctx) return;
-
-  ctx.clearRect(0, 0, imageCanvas.value.width, imageCanvas.value.height);
-  ctx.save();
-
-  const state = images.value[currentIndex.value];
-  if (!state) return;
-
-  const drawX = state.scale <= 1
-    ? (imageCanvas.value.width - state.img.naturalWidth) / 2
-    : state.offsetX;
-  const drawY = state.scale <= 1
-    ? (imageCanvas.value.height - state.img.naturalHeight) / 2
-    : state.offsetY;
-
-  ctx.translate(drawX, drawY);
-  ctx.scale(state.scale, state.scale);
-  ctx.drawImage(state.img, 0, 0, state.img.naturalWidth, state.img.naturalHeight);
-  ctx.restore();
-};
-
-
-// --- 휠 줌 기능  ---
-
-let wheelZoomInitialized = false;
-const enableWheelZoom = () => {
-  if (!imageCanvas.value || wheelZoomInitialized) return;
-  wheelZoomInitialized = true;
-
-  imageCanvas.value.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const state = images.value[currentIndex.value];
-    if (!state) return;
-
-    const rect = imageCanvas.value!.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-
-    const imgCoordX = (mx - state.offsetX) / state.scale;
-    const imgCoordY = (my - state.offsetY) / state.scale;
-
-    let newScale = state.scale * (1 - e.deltaY * ZOOM_SENSITIVITY);
-    newScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, newScale));
-    state.scale = newScale;
-
-    state.offsetX = mx - imgCoordX * state.scale;
-    state.offsetY = my - imgCoordY * state.scale;
-
-    // 이동 제한
-    const imgWidth = state.img.naturalWidth * state.scale;
-    const imgHeight = state.img.naturalHeight * state.scale;
-    const minX = imageCanvas.value!.width - imgWidth;
-    const minY = imageCanvas.value!.height - imgHeight;
-    if (state.offsetX > 0) state.offsetX = 0;
-    if (state.offsetY > 0) state.offsetY = 0;
-    if (state.offsetX < minX) state.offsetX = minX;
-    if (state.offsetY < minY) state.offsetY = minY;
-
-    draw();
-  }, { passive: false });
-};
-
-
-// --- 마우스 드래그 팬 기능  ---
-
-let panInitialized = false;
-const enablePan = () => {
-  if (!imageCanvas.value || panInitialized) return;
-  panInitialized = true;
-
-  let lastMouseX = 0;
-  let lastMouseY = 0;
-
-  imageCanvas.value!.addEventListener('mousedown', (e) => {
-    const state = images.value[currentIndex.value];
-    if (!state || state.scale <= 1) return;
-    isDragging.value = true;
-    lastMouseX = e.clientX;
-    lastMouseY = e.clientY;
-  });
-
-  imageCanvas.value!.addEventListener('mousemove', (e) => {
-    const state = images.value[currentIndex.value];
-    if (!isDragging.value || !state || state.scale <= 1) return;
-
-    const dx = (e.clientX - lastMouseX) * PAN_SENSITIVITY;
-    const dy = (e.clientY - lastMouseY) * PAN_SENSITIVITY;
-
-    state.offsetX += dx;
-    state.offsetY += dy;
-
-    lastMouseX = e.clientX;
-    lastMouseY = e.clientY;
-
-    // 이동 제한
-    const imgWidth = state.img.naturalWidth * state.scale;
-    const imgHeight = state.img.naturalHeight * state.scale;
-    const minX = imageCanvas.value!.width - imgWidth;
-    const minY = imageCanvas.value!.height - imgHeight;
-    if (state.offsetX > 0) state.offsetX = 0;
-    if (state.offsetY > 0) state.offsetY = 0;
-    if (state.offsetX < minX) state.offsetX = minX;
-    if (state.offsetY < minY) state.offsetY = minY;
-
-    draw();
-  });
-
-  imageCanvas.value!.addEventListener('mouseup', () => { isDragging.value = false; });
-  imageCanvas.value!.addEventListener('mouseleave', () => { isDragging.value = false; });
-};
-
-
-
-
-// 버튼 텍스트 계산
 const isShowingResultImage = ref(false);
 const isProcessing = ref(false); // 분석 중 상태
 const buttonLabel = ref(computed(() => isShowingResultImage.value ? '원본 보기' : '분석 하기'));
 
 const toggleImage = async () => {
-  if (!currentFile.value) return;
-
-  // 분석 중이면 클릭 무시
-  if (isProcessing.value) return;
+  if (!currentFile.value || isProcessing.value) return;
 
   if (!isShowingResultImage.value) {
     if (currentFile.value.result?.resultImageUrl) {
-      // 이미 분석 완료된 경우
-      await loadImageFile(currentFile.value.result.resultImageUrl);
+      // 이미 분석 결과가 있으면 상태만 변경
       isShowingResultImage.value = true;
     } else {
-      // 분석 중 상태 표시
+      // 분석 결과가 없으면 백엔드 호출
       isProcessing.value = true;
-
       try {
-        // 백엔드 업로드 및 결과 받기
         await uploadFileToBackend();
-
+        // 백엔드 호출 성공 후 상태 변경
         if (currentFile.value.result?.resultImageUrl) {
-          // 결과 자동 로드
-          await loadImageFile(currentFile.value.result.resultImageUrl);
           isShowingResultImage.value = true;
         }
       } catch (error) {
-        console.error('분석 실패:', error);
-        alert('분석 중 오류가 발생했습니다.');
+        // ... 에러 처리
       } finally {
         isProcessing.value = false;
       }
     }
   } else {
-    // 원본 보기
-    const file = currentFile.value.file;
-    const arrayBuffer = await file.arrayBuffer();
-    await loadImageFile(arrayBuffer, file.type);
+    // 원본 보기로 돌아갈 때도 상태만 변경
     isShowingResultImage.value = false;
   }
 };
@@ -803,99 +478,26 @@ const nextFile = async () => {
 };
 
 // DICOM 프레임 렌더링
-const renderDicomFrame = (frameIndex: number) => {
-  // 1. canvas 요소와 DICOM 이미지 프레임 데이터가 유효한지 확인
-  if (imageCanvas.value && dicomImageFrames.value.length > 0) {
-    const ctx = imageCanvas.value.getContext('2d'); // 캔버스 2D 렌더링 컨텍스트 가져오기
-    const imageData = dicomImageFrames.value[frameIndex]; // 현재 프레임의 ImageData 가져오기
-
-    // 2. 컨텍스트와 이미지 데이터가 유효한지 다시 확인
-    if (ctx && imageData) {
-      // 3. 캔버스 크기를 이미지 데이터의 원본 크기에 맞게 설정
-      imageCanvas.value.width = imageData.width;
-      imageCanvas.value.height = imageData.height;
-
-      // 4. 캔버스를 부모 컨테이너에 맞게 비율 조정하여 표시하기 위한 계산
-      //    (부모가 없으면 기본값 사용)
-      const containerWidth = imageCanvas.value.parentElement?.clientWidth || window.innerWidth * 0.9;
-      const containerHeight = imageCanvas.value.parentElement?.clientHeight || window.innerHeight;
-
-      const aspectRatio = imageData.width / imageData.height; // 이미지의 가로세로 비율
-      let drawWidth = containerWidth;
-      let drawHeight = containerWidth / aspectRatio;
-
-      // 만약 계산된 높이가 컨테이너 높이보다 크면, 높이를 기준으로 너비 재계산
-      if (drawHeight > containerHeight) {
-        drawHeight = containerHeight;
-        drawWidth = containerHeight * aspectRatio;
-      }
-
-      // 5. 계산된 너비와 높이로 캔버스 스타일을 조정하여 컨테이너에 맞게 표시
-      imageCanvas.value.style.width = `${drawWidth}px`;
-      imageCanvas.value.style.height = `${drawHeight}px`;
-
-      // 6. 계산된 ImageData 객체를 캔버스에 그리기
-      //    putImageData는 ImageData 객체의 픽셀 데이터를 캔버스에 직접 씁니다.
-      ctx.putImageData(imageData, 0, 0);
-    }
-  }
-};
-
-// 현재 프레임이 변경될 때마다 다시 렌더링
-watch(currentDicomFrame, (newFrame) => {
-  if (currentFileType.value === 'dicom' && currentFile.value?.dicomImageFrames) {
-    renderDicomFrame(newFrame);
-  }
-});
-
 
 // 뷰어 초기화
-
 const resetViewer = () => {
+  // 1. 핵심 데이터(상태)를 초기화합니다.
   uploadedFiles.value = [];
   currentFileIndex.value = null;
-  resetCanvas();
+
+  // 2. 나머지 부모 상태를 초기화합니다.
   resetState();
 };
 
-const resetCanvas = () => {
-  if (!imageCanvas.value) return;
-  const ctx = imageCanvas.value.getContext("2d");
-  if (ctx) ctx.clearRect(0, 0, imageCanvas.value.width, imageCanvas.value.height);
-
-  // canvas 기본 크기 유지
-  imageCanvas.value.width = 800;
-  imageCanvas.value.height = 600;
-  imageCanvas.value.style.width = '800px';
-  imageCanvas.value.style.height = '600px';
-
-  // scale / offset 초기화
-  scale.value = 1;
-  offsetX.value = 0;
-  offsetY.value = 0;
-
-  draw();
+const resetState = () => {
+  // 부모가 관리하는 상태만 초기화합니다.
+  isLoading.value = false;
+  currentDicomFrame.value = 0;
+  isShowingResultImage.value = false;
+  if (fileInput.value) fileInput.value.value = '';
 };
 
 // 상태 변수 초기화
-const resetState = () => {
-  isLoading.value = false;
-  currentDicomFrame.value = 0;
-
-  wheelZoomInitialized = false; // ← 초기화
-  panInitialized = false;       // ← 초기화
-
-  if (fileInput.value) fileInput.value.value = '';
-};
-// 바이트를 읽기 쉬운 형식으로 변환
-const formatBytes = (bytes: number, decimals = 2) => {
-  if (bytes === 0) return '0 Bytes';
-  const k = 1024;
-  const dm = decimals < 0 ? 0 : decimals;
-  const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
-};
 
 const handleKeyDown = (event: KeyboardEvent) => {
   if (uploadedFiles.value.length > 0) { // 파일이 로드된 상태에서만 작동
@@ -919,7 +521,6 @@ onUnmounted(() => {
 });
 
 </script>
-
 
 <style scoped>
 .dicom-viewer-container {
@@ -1027,7 +628,7 @@ onUnmounted(() => {
 
 .viewer-main-area {
   flex: 7; /* 90% */
-  background-color: #f00; /* DICOM 뷰어 배경 */
+  background-color: black; /* DICOM 뷰어 배경 */
   display: flex;
   justify-content: center;
   align-items: center;
@@ -1039,27 +640,9 @@ onUnmounted(() => {
   background-color: #000; /* 파일이 로드되면 배경색 변경 */
 }
 
-.image-canvas {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain; /* 캔버스 내용이 잘리지 않고 비율 유지 */
-  display: block; /* 여백 제거 */
-}
 
-.dicom-nav-overlay {
-  position: absolute;
-  bottom: 20px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(8px);
-  border-radius: 10px;
-  padding: 8px 15px;
-  gap: 15px;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
-}
+
+
 
 .nav-button {
   background: none;
@@ -1093,217 +676,6 @@ onUnmounted(() => {
   color: #ff4500; /* JBUH 오렌지 */
 }
 
-
-.viewer-sidebar {
-  flex: 1; /* 10% */
-  display: flex;
-  flex-direction: column;
-  background: rgba(255, 255, 255, 0.05); /* 사이드바 배경 */
-  border-left: 1px solid rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  padding: 15px;
-  gap: 15px; /* 정보 영역과 버튼 영역 사이 간격 */
-  text-align: left;
-  min-width: 300px;
-}
-
-/* 파일 정보 영역 (80%) */
-.file-info-area {
-  flex: 8; /* 사이드바의 80% */
-  display: flex;
-  flex-direction: column;
-  color: #e0e0e0;
-  overflow: hidden; /* 스크롤 컨테이너를 위해 */
-}
-
-.file-info-area h2 {
-  font-size: 1.4rem;
-  color: #ff4500; /* JBUH 오렌지 */
-  margin-top: 0;
-  margin-bottom: 10px;
-  text-align: center;
-  border-bottom: 1px solid rgba(255, 69, 0, 0.3);
-  padding-bottom: 10px;
-}
-
-.info-scroll-container {
-  flex-grow: 1; /* 남은 공간을 채우고 스크롤 가능하게 */
-  overflow-y: auto; /* 내용이 넘치면 스크롤 */
-  padding-right: 10px; /* 스크롤바 공간 확보 */
-}
-
-.info-scroll-container p {
-  font-size: 0.95rem;
-  margin-bottom: 8px;
-  line-height: 1.4;
-  word-break: break-all; /* 긴 텍스트 줄바꿈 */
-}
-
-.info-scroll-container p strong {
-  color: #fff;
-}
-
-.info-scroll-container pre {
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: 8px;
-  padding: 10px;
-  font-size: 0.8rem;
-  overflow-x: auto; /* 긴 코드 스크롤 */
-  color: #90ee90; /* 연한 초록색 */
-}
-
-.info-scroll-container summary {
-  cursor: pointer;
-  font-weight: bold;
-  color: #ffb74d; /* 노란색 계열 */
-  margin-top: 10px;
-  margin-bottom: 5px;
-}
-
-/* 보조 버튼 영역 (20%) */
-.action-buttons-area {
-  flex: 2; /* 사이드바의 20% */
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end; /* 버튼들을 아래로 정렬 */
-  gap: 10px; /* 버튼 간 간격 */
-  padding-top: 15px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.sidebar-button {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
-  padding: 10px 15px;
-  color: #e0e0e0;
-  font-size: 0.95rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 0.3s ease, transform 0.2s ease, box-shadow 0.3s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%; /* 너비 꽉 채우기 */
-  box-sizing: border-box; /* 패딩이 너비에 포함되도록 */
-}
-
-.sidebar-button:hover {
-  background-color: rgba(255, 255, 255, 0.2);
-  transform: translateY(-2px);
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
-}
-
-.sidebar-button.primary {
-  background-color: #ff4500; /* 강조 색상 */
-  border-color: #ff4500;
-}
-
-.sidebar-button.primary:hover {
-  background-color: #cc3700;
-  border-color: #cc3700;
-}
-
-.button-icon {
-  width: 20px;
-  height: 20px;
-  fill: currentColor;
-}
-
-.detailed-json {
-  font-size: 0.8rem !important;
-  text-align: left !important;
-  white-space: pre-wrap;   /* 줄바꿈 보장 */
-  word-break: break-word;  /* 길면 줄바꿈 */
-  min-width: 300px;
-}
-
-
-
-.file-list-area {
-  flex: 4; /* 사이드바의 50% 정도를 파일 목록에 할당 */
-  display: flex;
-  flex-direction: column;
-  color: #e0e0e0;
-  overflow: hidden;
-  margin-bottom: 15px; /* 파일 정보 영역과의 간격 */
-}
-
-.file-list-area h2 {
-  font-size: 1.4rem;
-  color: #ff4500;
-  margin-top: 0;
-  margin-bottom: 15px;
-  text-align: center;
-  border-bottom: 1px solid rgba(255, 69, 0, 0.3);
-  padding-bottom: 10px;
-}
-
-.file-list-scroll-container {
-  flex-grow: 1;
-  overflow-y: auto;
-  padding-right: 10px;
-}
-
-.file-list-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 12px;
-  margin-bottom: 5px;
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: 8px;
-  cursor: pointer;
-  transition: background-color 0.2s ease, transform 0.1s ease;
-  font-size: 0.95rem;
-  color: #c0c0c0;
-  border: 1px solid transparent;
-}
-
-.file-list-item:hover {
-  background-color: rgba(255, 255, 255, 0.15);
-  transform: translateY(-1px);
-}
-
-.file-list-item.active {
-  background-color: #ff4500; /* 활성화된 파일 배경색 */
-  border-color: #ff4500;
-  color: #ffffff;
-  font-weight: bold;
-}
-
-.file-list-item.active:hover {
-  background-color: #cc3700; /* 활성화된 파일 호버 시 */
-}
-
-.remove-file-button {
-  background: none;
-  border: none;
-  color: #a0a0a0;
-  cursor: pointer;
-  padding: 5px;
-  border-radius: 4px;
-  transition: color 0.2s ease, background-color 0.2s ease;
-}
-
-.file-list-item.active .remove-file-button {
-  color: #fff;
-}
-
-.remove-file-button:hover {
-  color: #ff4500;
-  background-color: rgba(255, 255, 255, 0.1);
-}
-
-.remove-icon {
-  width: 18px;
-  height: 18px;
-  vertical-align: middle;
-}
-
-/* 파일 정보 영역의 flex 비율 조정 */
 .file-info-area {
   flex: 5; /* 사이드바의 50% 정도를 파일 정보에 할당 */
 }

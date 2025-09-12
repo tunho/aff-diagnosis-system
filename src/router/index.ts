@@ -47,7 +47,7 @@ router.beforeEach(async (to, from, next) => {
     const isAdmin = authStore.isAdmin;
 
     if (requiresAuth && (!isAuthenticated || !isAdmin)) {
-        console.log('Redirecting to login: Not authenticated.');
+        alert('Redirecting to login: Not authenticated.');
         next({ name: 'SignIn' });
     } else if ((to.name === 'SignIn') && isAuthenticated && isAdmin) {
         // 이미 로그인된 상태에서 로그인 페이지로 접근하려 한다면 홈으로 리다이렉트
