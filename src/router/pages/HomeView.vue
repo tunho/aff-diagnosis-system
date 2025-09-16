@@ -57,7 +57,7 @@
             @toggle-image="toggleImage" >
 
         </ViewerSidebar>
-/>
+
         
         
       </div>
@@ -73,6 +73,8 @@ import ViewerCanvas from '../../components/ViewerCanvas.vue';
 import BaseView from "../BaseView.vue";
 import * as dicomParser from 'dicom-parser';
 import axios from 'axios'; // 추가
+import { useUiStore } from '../../stores/ui'
+import type { HeaderButton } from '../../stores/ui'
 
 
  
@@ -498,7 +500,6 @@ const resetState = () => {
 };
 
 // 상태 변수 초기화
-
 const handleKeyDown = (event: KeyboardEvent) => {
   if (uploadedFiles.value.length > 0) { // 파일이 로드된 상태에서만 작동
     if (event.key === 'ArrowLeft') {
@@ -508,6 +509,33 @@ const handleKeyDown = (event: KeyboardEvent) => {
     }
   }
 };
+
+
+
+const uiStore = useUiStore()
+
+// 헤더에 표시할 9개의 버튼 데이터
+const myNineButtons: HeaderButton[] = [
+  { id: 'ruler',        label: '측정',        icon: '📏' },
+  { id: 'zoom',         label: '돋보기',      icon: '🔍' },
+  { id: 'pan',          label: '이동',        icon: '✥' }, // 십자가 화살표 특수문자
+  { id: 'mode-3d',      label: '3D 전환',     icon: '🧊' },
+  { id: 'window-level', label: '밝기/대비',   icon: '☀️' },
+  { id: 'capture',      label: '캡처',        icon: '📷' },
+  { id: 'roi-box',      label: '관심영역',    icon: '⊞' }, // 사각형 안 십자가 특수문자
+  { id: 'crosshairs',   label: '십자선',      icon: '➕' },
+  { id: 'reset',        label: '초기화',      icon: '↺' },
+]
+
+watch(uploadedFiles, (newFiles) => {
+  if (newFiles.length > 0) {
+    uiStore.showHeaderButtonTray(myNineButtons)
+  } else {
+    uiStore.hideHeaderButtonTray()
+  }
+}, { deep: true })
+
+
 
 // --- 라이프사이클 훅 ---
 onMounted(() => {

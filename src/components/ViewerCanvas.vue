@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import {ref, onMounted, computed, watch, nextTick, onUnmounted} from 'vue'; // onUnmounted 추가
 import type { UploadedFile, ImageState } from '../types/index.ts'; // 타입 정의 필요
+import { useUiStore } from '../stores/ui'
+import type { HeaderButton } from '../stores/ui'
+
 type ImageSource = ArrayBuffer | string;
+const uiStore = useUiStore()
 
 // 1. 부모로부터 받을 데이터(Props) 정의
 const props = defineProps<{
@@ -24,111 +28,157 @@ const emit = defineEmits<{
 // 2. Template Ref: 캔버스 요소를 참조하기 위해 내부 변수를 선언합니다.
 const imageCanvas = ref<HTMLCanvasElement | null>(null);
 const currentImage = ref<HTMLImageElement | null>(null);
-let scale = ref(1);
-let offsetX = ref(0);
-let offsetY = ref(0);
-let MIN_SCALE = 1;
-let MAX_SCALE = 5;
-const ZOOM_SENSITIVITY = 0.0008; // 휠 확대/축소 민감도
-const PAN_SENSITIVITY = 1;       // 패닝 민감도 (1: 원래, <1 느리게, >1 빠르게)
-const isDragging = ref(false);
-const images = ref<ImageState[]>([]);
-const currentIndex = ref<number>(0);
-let wheelZoomInitialized = false;
-let panInitialized = false;
+const originalPixelData = ref<ImageData | null>(null) // 원본 픽셀 데이터 저장용
+const canvasX = ref(0);
+const canvasY = ref(0);
+const canvasScale = ref(1);
+const windowCenter = ref(127) // 중간 밝기 (8-bit 기준)
+const windowWidth = ref(255)  // 최대 대비 (모든 범위)
+
+const state = ref({
+  scale: 1,
+  offsetX: 0,
+  offsetY: 0,
+  isDragging: false,
+  isRightDragging: false,
+  lastX: 0,
+  lastY: 0
+})
+
+
+const canvasStyle = computed(() => ({
+  transform: `translate(${state.value.offsetX}px, ${state.value.offsetY}px) scale(${state.value.scale})`,
+  transformOrigin: "0 0"
+}))
+
+
+const handleMouseDown = (e: MouseEvent) => {
+  if (e.button === 0) { // 왼쪽 버튼 → pan
+    e.preventDefault() // 기본 컨텍스트 메뉴 막기
+    state.value.isDragging = true
+    state.value.lastX = e.clientX
+    state.value.lastY = e.clientY
+  } else if (e.button === 2) { // 오른쪽 버튼 → zoom
+    e.preventDefault() // 기본 컨텍스트 메뉴 막기
+    state.value.isRightDragging = true
+    state.value.lastY = e.clientY
+  }
+
+  // ✅ 어떤 버튼이든 눌렸을 때, window에서 mouseup 이벤트를 감지하도록 리스너를 추가합니다.
+  window.addEventListener("mouseup", handleMouseUp)
+}
+
+
+
+const handleMouseMove = (e: MouseEvent) => {
+  // 왼쪽 버튼 드래그 → pan
+  
+  if (state.value.isDragging) {
+    const dx = e.clientX - state.value.lastX;
+    const dy = e.clientY - state.value.lastY;
+
+
+    switch (uiStore.activeTool) {
+    case 'pan':
+      // 💡 activeTool이 'pan'일 경우: 이미지 이동 로직 수행
+      state.value.offsetX += dx;
+      state.value.offsetY += dy;
+
+      break;
+    
+    case 'window-level':
+      // 💡 activeTool이 'window-level'일 경우: 밝기/대비 조절 로직 수행
+      // 좌우 움직임(dx)은 밝기(windowCenter)를, 상하 움직임(dy)은 대비(windowWidth)를 조절
+      windowCenter.value += dx * 0.5; // 감도 조절 (필요에 따라 값 변경)
+      windowWidth.value -= dy * 0.5;   // 위로 올리면 대비가 높아지도록 dy에 음수 부호
+
+      // 대비(width)는 음수가 될 수 없으므로 최소값을 1로 제한
+      if (windowWidth.value < 1) {
+        windowWidth.value = 1;
+      }
+      
+      applyWindowLevel(); // 변경된 값으로 캔버스 즉시 업데이트
+      break;
+    
+    default:
+      // 기본 도구가 설정되지 않았을 경우, 이동을 기본값으로 사용
+      state.value.offsetX += dx;
+      state.value.offsetY += dy;
+      break;
+    
+  
+  
+}
+    state.value.lastX = e.clientX
+    state.value.lastY = e.clientY
+
+}
+  
+
+  // 오른쪽 버튼 드래그 → zoom
+  if (state.value.isRightDragging) {
+    const dy = e.clientY - state.value.lastY
+    const zoomSensitivity = 0.003
+    const delta = 1 + dy * zoomSensitivity
+
+    const rect = imageCanvas.value!.getBoundingClientRect()
+    const offsetX = e.clientX - rect.left
+    const offsetY = e.clientY - rect.top
+
+    const x = (offsetX - state.value.offsetX) / state.value.scale
+    const y = (offsetY - state.value.offsetY) / state.value.scale
+
+    state.value.scale *= delta
+    state.value.offsetX = offsetX - x * state.value.scale
+    state.value.offsetY = offsetY - y * state.value.scale
+
+    state.value.lastY = e.clientY
+  }
+}
+
+const applyWindowLevel = () => {
+  if (!imageCanvas.value || !originalPixelData.value) return;
+  const ctx = imageCanvas.value.getContext('2d');
+  if (!ctx) return;
+
+  const originalData = originalPixelData.value.data;
+  const newImageData = ctx.createImageData(originalPixelData.value.width, originalPixelData.value.height);
+  const newData = newImageData.data;
+
+  const lower = windowCenter.value - (windowWidth.value / 2);
+  const upper = windowCenter.value + (windowWidth.value / 2);
+
+  for (let i = 0; i < originalData.length; i += 4) {
+    const intensity = originalData[i]; // Grayscale 이미지로 가정
+    let newIntensity = 0;
+
+    if (intensity <= lower) {
+      newIntensity = 0;
+    } else if (intensity >= upper) {
+      newIntensity = 255;
+    } else {
+      newIntensity = ((intensity - lower) / windowWidth.value) * 255;
+    }
+    
+    newData[i] = newIntensity;
+    newData[i+1] = newIntensity;
+    newData[i+2] = newIntensity;
+    newData[i+3] = 255;
+  }
+  
+  ctx.putImageData(newImageData, 0, 0);
+};
+
+const handleMouseUp = (e: MouseEvent) => {
+  state.value.isDragging = false
+  state.value.isRightDragging = false
+  window.removeEventListener("mouseup", handleMouseUp)
+}
+
+
 
 // 3. 렌더링 로직: 여기에 그림 그리는 함수들이 있어야 합니다.
 // (이전 DicomViewer.vue에 있던 함수들을 가져와야 합니다)
-const drawImageOnCanvas = (imageSource: HTMLImageElement | ImageData) => {
-  
-  
-  const canvas = imageCanvas.value;
-  if (!canvas) return;
-
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
-  // 캔버스 크기를 이미지에 맞춤
-  canvas.width = imageSource.width;
-  canvas.height = imageSource.height;
-
-  // 캔버스에 그리기
-  if (imageSource instanceof HTMLImageElement) {
-    ctx.drawImage(imageSource, 0, 0);
-  } else { // ImageData
-    ctx.putImageData(imageSource, 0, 0);
-  }
-};
-
-
-const loadImageFile = async (source: ImageSource, type?: string) => {
-  // DOM 업데이트 후 canvas가 확실히 존재하도록 nextTick 사용
-  await nextTick();
-
-  if (!imageCanvas.value) {
-    throw new Error('Canvas not available');
-  }
-
-  return new Promise<void>((resolve, reject) => {
-    const img = new Image();
-
-    // 이미지 소스 설정
-    if (typeof source === 'string') {
-      img.crossOrigin = 'anonymous';
-      img.src = source;
-    } else {
-      const blob = new Blob([source], { type: type || 'image/png' });
-      const imageUrl = URL.createObjectURL(blob);
-      img.src = imageUrl;
-      img.onload = () => URL.revokeObjectURL(imageUrl); // 메모리 해제
-    }
-
-    img.onload = () => {
-      currentImage.value = img;
-
-      // --- 이전 상태 복원 또는 새 상태 생성 ---
-      let state = images.value.find(i => i.img.src === img.src);
-      if (state) {
-        currentIndex.value = images.value.indexOf(state);
-      } else {
-        state = { img, scale: 1, offsetX: 0, offsetY: 0 };
-        images.value.push(state);
-        currentIndex.value = images.value.length - 1;
-      }
-
-      // --- canvas 픽셀 크기 설정 ---
-      const canvas = imageCanvas.value!;
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-
-      // --- CSS 화면 표시 크기 ---
-      const container = canvas.parentElement;
-      const containerWidth = container ? container.clientWidth : window.innerWidth * 0.9;
-      const containerHeight = container ? container.clientHeight : window.innerHeight;
-      const aspectRatio = img.naturalWidth / img.naturalHeight;
-
-      let displayWidth = containerWidth;
-      let displayHeight = containerWidth / aspectRatio;
-      if (displayHeight > containerHeight) {
-        displayHeight = containerHeight;
-        displayWidth = containerHeight * aspectRatio;
-      }
-
-      canvas.style.width = `${displayWidth}px`;
-      canvas.style.height = `${displayHeight}px`;
-      canvas.style.objectFit = 'contain';
-
-      // --- 그리기 및 인터랙션 초기화 ---
-      draw();
-      enableWheelZoom();
-      enablePan();
-
-      resolve();
-    };
-
-    img.onerror = (err) => reject(err);
-  });
-};
 
 const draw = () => {
   if (!imageCanvas.value || !currentImage.value) return;
@@ -137,237 +187,200 @@ const draw = () => {
 
   ctx.clearRect(0, 0, imageCanvas.value.width, imageCanvas.value.height);
   ctx.save();
-
-  const state = images.value[currentIndex.value];
-  if (!state) return;
-
-  const drawX = state.scale <= 1
-    ? (imageCanvas.value.width - state.img.naturalWidth) / 2
-    : state.offsetX;
-  const drawY = state.scale <= 1
-    ? (imageCanvas.value.height - state.img.naturalHeight) / 2
-    : state.offsetY;
-
-  ctx.translate(drawX, drawY);
-  ctx.scale(state.scale, state.scale);
-  ctx.drawImage(state.img, 0, 0, state.img.naturalWidth, state.img.naturalHeight);
+  // 캔버스 자체를 CSS로 변형하므로, 내부에서는 항상 원본 크기로 그립니다.
+  ctx.drawImage(currentImage.value, 0, 0, currentImage.value.naturalWidth, currentImage.value.naturalHeight);
   ctx.restore();
 };
 
+const loadImageFile = async (source: ImageSource, type?: string) => {
+  await nextTick();
+  if (!imageCanvas.value) throw new Error('Canvas not available');
 
-// --- 휠 줌 기능  ---
+  return new Promise<void>((resolve, reject) => {
+    const img = new Image();
+    if (typeof source === 'string') {
+      img.crossOrigin = 'anonymous';
+      img.src = source;
+    } else {
+      const blob = new Blob([source], { type: type || 'image/png' });
+      const imageUrl = URL.createObjectURL(blob);
+      img.src = imageUrl;
+      img.onload = () => URL.revokeObjectURL(imageUrl);
+    }
+    img.onload = () => {
+      currentImage.value = img;
 
+      const canvas = imageCanvas.value!;
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
 
-const enableWheelZoom = () => {
-  if (!imageCanvas.value || wheelZoomInitialized) return;
-  wheelZoomInitialized = true;
+      const container = canvas.parentElement;
+      const containerWidth = container ? container.clientWidth : 0;
+      const containerHeight = container ? container.clientHeight : 0;
+      const aspectRatio = img.naturalWidth / img.naturalHeight;
 
-  imageCanvas.value.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const state = images.value[currentIndex.value];
-    if (!state) return;
+      let displayWidth = containerWidth;
+      let displayHeight = containerWidth / aspectRatio;
+      if (displayHeight > containerHeight) {
+        displayHeight = containerHeight;
+        displayWidth = containerHeight * aspectRatio;
+      }
+      canvas.style.width = `${displayWidth}px`;
+      canvas.style.height = `${displayHeight}px`;
 
-    const rect = imageCanvas.value!.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
+      // 새 파일 로드 시 위치 및 스케일 초기화
+      canvasScale.value = 1;
+      canvasX.value = (containerWidth - displayWidth) / 2;
+      canvasY.value = (containerHeight - displayHeight) / 2;
+      
+      // 1. 먼저 이미지를 캔버스에 그립니다.
+      draw();
+     
+      // ▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼ 이 부분을 추가하세요 ▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        // 2. 그려진 캔버스에서 원본 픽셀 데이터를 추출하여
+        //    'originalPixelData' ref에 저장합니다.
+        originalPixelData.value = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      }
 
-    const imgCoordX = (mx - state.offsetX) / state.scale;
-    const imgCoordY = (my - state.offsetY) / state.scale;
+      // 3. 새 이미지를 위한 밝기/대비 값을 기본값으로 초기화합니다.
+      windowCenter.value = 127; // 8-bit 이미지의 중간값
+      windowWidth.value = 255;  // 8-bit 이미지의 전체 범위
+      // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
 
-    let newScale = state.scale * (1 - e.deltaY * ZOOM_SENSITIVITY);
-    newScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, newScale));
-    state.scale = newScale;
-
-    state.offsetX = mx - imgCoordX * state.scale;
-    state.offsetY = my - imgCoordY * state.scale;
-
-    // 이동 제한
-    const imgWidth = state.img.naturalWidth * state.scale;
-    const imgHeight = state.img.naturalHeight * state.scale;
-    const minX = imageCanvas.value!.width - imgWidth;
-    const minY = imageCanvas.value!.height - imgHeight;
-    if (state.offsetX > 0) state.offsetX = 0;
-    if (state.offsetY > 0) state.offsetY = 0;
-    if (state.offsetX < minX) state.offsetX = minX;
-    if (state.offsetY < minY) state.offsetY = minY;
-
-    draw();
-  }, { passive: false });
-};
-
-
-// --- 마우스 드래그 팬 기능  ---
-
-
-const enablePan = () => {
-  if (!imageCanvas.value || panInitialized) return;
-  panInitialized = true;
-
-  let lastMouseX = 0;
-  let lastMouseY = 0;
-
-  imageCanvas.value!.addEventListener('mousedown', (e) => {
-    const state = images.value[currentIndex.value];
-    if (!state || state.scale <= 1) return;
-    isDragging.value = true;
-    lastMouseX = e.clientX;
-    lastMouseY = e.clientY;
+      resolve();
+    };
+    img.onerror = (err) => reject(err);
   });
-
-  imageCanvas.value!.addEventListener('mousemove', (e) => {
-    const state = images.value[currentIndex.value];
-    if (!isDragging.value || !state || state.scale <= 1) return;
-
-    const dx = (e.clientX - lastMouseX) * PAN_SENSITIVITY;
-    const dy = (e.clientY - lastMouseY) * PAN_SENSITIVITY;
-
-    state.offsetX += dx;
-    state.offsetY += dy;
-
-    lastMouseX = e.clientX;
-    lastMouseY = e.clientY;
-
-    // 이동 제한
-    const imgWidth = state.img.naturalWidth * state.scale;
-    const imgHeight = state.img.naturalHeight * state.scale;
-    const minX = imageCanvas.value!.width - imgWidth;
-    const minY = imageCanvas.value!.height - imgHeight;
-    if (state.offsetX > 0) state.offsetX = 0;
-    if (state.offsetY > 0) state.offsetY = 0;
-    if (state.offsetX < minX) state.offsetX = minX;
-    if (state.offsetY < minY) state.offsetY = minY;
-
-    draw();
-  });
-
-  imageCanvas.value!.addEventListener('mouseup', () => { isDragging.value = false; });
-  imageCanvas.value!.addEventListener('mouseleave', () => { isDragging.value = false; });
 };
-
 
 const renderDicomFrame = (frameIndex: number) => {
-  // --- 1. 유효성 검사 수정 ---
-  // 캔버스가 있고, 현재 파일에 dicomImageFrames 배열이 있으며,
-  // 요청된 frameIndex가 배열 범위 안에 있는지 확인합니다.
   if (
     imageCanvas.value &&
     props.currentFile?.dicomImageFrames &&
     props.currentFile.dicomImageFrames.length > frameIndex
   ) {
     const ctx = imageCanvas.value.getContext('2d');
-    
-    // --- 2. 데이터 접근 경로 수정 ---
-    // props.currentFile을 통해 dicomImageFrames에 접근합니다.
     const frameData = props.currentFile.dicomImageFrames[frameIndex];
 
-    // 컨텍스트와 프레임 데이터가 모두 유효한지 최종 확인합니다.
     if (ctx && frameData) {
-      // 3. 캔버스 크기를 이미지 데이터의 원본 크기에 맞게 설정합니다.
-      imageCanvas.value.width = frameData.width;
-      imageCanvas.value.height = frameData.height;
+      const canvas = imageCanvas.value;
+      canvas.width = frameData.width;
+      canvas.height = frameData.height;
 
-      // 4. 캔버스를 부모 컨테이너에 맞게 비율 조정하여 표시하기 위한 계산입니다.
-      const container = imageCanvas.value.parentElement;
-      const containerWidth = container ? container.clientWidth : window.innerWidth * 0.9;
-      const containerHeight = container ? container.clientHeight : window.innerHeight;
+      const container = canvas.parentElement;
+      const containerWidth = container ? container.clientWidth : 0;
+      const containerHeight = container ? container.clientHeight : 0;
       const aspectRatio = frameData.width / frameData.height;
 
       let displayWidth = containerWidth;
       let displayHeight = containerWidth / aspectRatio;
-
       if (displayHeight > containerHeight) {
         displayHeight = containerHeight;
         displayWidth = containerHeight * aspectRatio;
       }
+      canvas.style.width = `${displayWidth}px`;
+      canvas.style.height = `${displayHeight}px`;
 
-      // 5. 계산된 너비와 높이로 캔버스 스타일을 조정하여 컨테이너에 맞게 표시합니다.
-      imageCanvas.value.style.width = `${displayWidth}px`;
-      imageCanvas.value.style.height = `${displayHeight}px`;
+      // 새 파일/프레임 로드 시 위치 및 스케일 초기화
+      canvasScale.value = 1;
+      canvasX.value = (containerWidth - displayWidth) / 2;
+      canvasY.value = (containerHeight - displayHeight) / 2;
 
-      // 6. 최종적으로 ImageData 객체를 캔버스에 그립니다.
       ctx.putImageData(frameData, 0, 0);
+      
     }
   }
 };
 
 
 
+watch(() => props.currentFile, (newFile) => {
+  // 🛑 PREVENT WATCHER FROM RUNNING BEFORE MOUNTING
+  if (!isMounted.value) {
+    return;
+  }
 
+  if (newFile) {
+    // 새 파일이 선택되면 캔버스의 위치와 스케일을 초기화합니다.
+    canvasScale.value = 1;
+    // 위치 계산은 loadImageFile/renderDicomFrame에서 수행하므로 여기서는 호출만 합니다.
+    
+    if (newFile.type === 'image') {
+      const source = props.isShowingResultImage && newFile.result?.resultImageUrl
+        ? newFile.result.resultImageUrl
+        : newFile.data;
+      loadImageFile(source, newFile.info.type);
+    } else if (newFile.type === 'dicom') {
+      renderDicomFrame(props.currentDicomFrame);
+    }
+  } else {
+    // 파일이 모두 제거되면 캔버스를 초기화합니다.
+    const canvas = imageCanvas.value;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+}, { deep: true });
+watch(() => props.isShowingResultImage, (isResultView) => {
+  const file = props.currentFile;
+  if (file && file.type === 'image') {
+    // 위치(canvasX, canvasY, canvasScale)는 그대로 유지한 채
+    // 보여줄 이미지만 변경하여 다시 로드합니다.
+    const source = isResultView && file.result?.resultImageUrl
+      ? file.result.resultImageUrl
+      : file.data;
+    loadImageFile(source, file.info.type);
+  }
+  // DICOM의 경우, 원본/분석 보기 토글 로직이 필요하다면 여기에 추가할 수 있습니다.
+});
+
+// ✅ DICOM 프레임 변경 감시자는 그대로 유지
 watch(() => props.currentDicomFrame, (newFrame) => {
-  // 'currentFileType'과 'currentFile' 대신 'props.currentFileType'과 'props.currentFile'을 사용합니다.
   if (props.currentFileType === 'dicom' && props.currentFile?.dicomImageFrames) {
     renderDicomFrame(newFrame);
   }
 });
 
-
-
-
 // 4. Watch: 부모가 주는 파일(prop)이 바뀌면 렌더링 로직을 실행합니다.
 const isMounted = ref(false);
-
 onMounted(() => {
   isMounted.value = true;
-});
-
-watch(
-  // currentFile 또는 isShowingResultImage가 변경될 때마다 감시
-  [() => props.currentFile, () => props.isShowingResultImage],
-  ([newFile, isResultView]) => {
-    if (!newFile) {
-      // 파일이 없으면 캔버스 클리어
-      const canvas = imageCanvas.value;
-      if (canvas) {
-        const ctx = canvas.getContext('2d');
-        ctx?.clearRect(0, 0, canvas.width, canvas.height);
-      }
-      return;
-    }
-
-    // --- 일반 이미지 파일 처리 ---
-    if (newFile.type === 'image') {
-      // isResultView 상태에 따라 원본 데이터 또는 결과 이미지 URL을 source로 결정
-      const source = isResultView && newFile.result?.resultImageUrl
-        ? newFile.result.resultImageUrl
-        : newFile.data;
-      const type = newFile.info.type;
-
-      // ✅ 핵심: drawImageOnCanvas 대신 loadImageFile을 호출합니다.
-      // 이렇게 하면 줌/팬 기능이 활성화됩니다.
-      loadImageFile(source, type);
-
-    // --- DICOM 파일 처리 ---
-    } else if (newFile.type === 'dicom') {
-      // DICOM은 프레임 기반으로 렌더링하므로 기존 renderDicomFrame을 사용합니다.
+  
+  // ✅ MANUALLY TRIGGER INITIAL RENDER
+  // If a file is already present when the component mounts, render it now.
+  if (props.currentFile) {
+    if (props.currentFile.type === 'image') {
+      const source = props.isShowingResultImage && props.currentFile.result?.resultImageUrl
+        ? props.currentFile.result.resultImageUrl
+        : props.currentFile.data;
+      loadImageFile(source, props.currentFile.info.type);
+    } else if (props.currentFile.type === 'dicom') {
       renderDicomFrame(props.currentDicomFrame);
-    }
-  },
-  { deep: true }
-);
-// DICOM 프레임이 바뀔 때도 다시 그림
-watch(() => props.currentDicomFrame, (newFrame) => {
-  if (props.currentFile?.type === 'dicom' && props.currentFile.dicomImageFrames) {
-    const frameData = props.currentFile.dicomImageFrames[newFrame];
-    if (frameData) {
-      drawImageOnCanvas(frameData);
     }
   }
 });
 
 
-
-
-
-
-
-
-
-
 </script>
 
 <template>
-  <div class="viewer-main-area">
-    <canvas ref="imageCanvas" class="image-canvas"></canvas>
+    <div
+      class="viewer-main-area"
+      ref="container"
+      @mousedown="handleMouseDown"
+      @mousemove="handleMouseMove"
+      @mouseup="handleMouseUp"
+      @mouseleave="handleMouseUp"
+      @contextmenu.prevent
+  >
+      <canvas 
+      ref="imageCanvas" 
+      class="image-canvas"
+      :style="canvasStyle"
+    ></canvas>
 
     <div v-if="props.currentFile" class="dicom-nav-overlay">
       
@@ -407,11 +420,20 @@ watch(() => props.currentDicomFrame, (newFrame) => {
 </template>
 
 <style scoped>
+
+.viewer-main-area {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #2c2c2c;
+}
+
 .image-canvas {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain; /* 캔버스 내용이 잘리지 않고 비율 유지 */
-  display: block; /* 여백 제거 */
+  position: absolute;
+  object-fit: contain;
+  display: block;
+  z-index: 1; /* ✅ 다른 요소와의 겹침 방지를 위해 z-index 추가 */
 }
 
 .dicom-nav-overlay {
@@ -427,6 +449,7 @@ watch(() => props.currentDicomFrame, (newFrame) => {
   padding: 8px 15px;
   gap: 15px;
   box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+  z-index: 10;
 }
 
 .nav-button {
@@ -449,6 +472,4 @@ watch(() => props.currentDicomFrame, (newFrame) => {
   font-weight: 600;
   color: #ff4500; /* JBUH 오렌지 */
 }
-
-
 </style>

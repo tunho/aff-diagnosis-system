@@ -9,6 +9,19 @@
       />
     </div>
 
+    <div v-if="uiStore.isHeaderButtonTrayVisible" class="header-button-tray">
+          <button 
+            v-for="button in uiStore.headerButtons" 
+            :key="button.id"
+            class="tool-button"
+            :class="{ 'active': uiStore.activeTool === button.id }"
+            :title="button.label"
+            @click="onHeaderButtonClick(button.id)"
+          >
+            {{ button.icon }}
+          </button>
+        </div>
+
     <div class="header-section header-right">
       <div v-if="authStore.isAuthenticated" class="user-info">
         <span class="user-name">{{ authStore.user?.displayName || '사용자' }}</span>
@@ -43,6 +56,10 @@ import { useRouter, useRoute } from 'vue-router';
 import { signOut } from 'firebase/auth';
 import {useAuthStore} from "../../stores/auth.ts";
 import {auth} from "../../firebase";
+import { useUiStore } from '../../stores/ui'
+import type {HeaderButton, MouseTool} from '../../stores/ui';
+
+const uiStore = useUiStore()
 
 const authStore = useAuthStore();
 const router = useRouter();
@@ -82,6 +99,11 @@ const goToHelp = () => {
   console.log('도움말 페이지로 이동');
   // router.push({ name: 'Help' }); // 실제 도움말 페이지 라우트
 };
+
+const onHeaderButtonClick = (buttonId: string) => {
+  uiStore.setActiveTool(buttonId as MouseTool)
+}
+
 </script>
 
 <style scoped>
@@ -346,4 +368,43 @@ const goToHelp = () => {
     padding: 3px 6px;
   }
 }
+
+
+
+
+
+.app-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 20px;
+  height: 60px;
+  background-color: #333;
+  color: white;
+}
+
+.header-button-tray {
+  /* position: absolute 속성 제거 -> flexbox의 일반 아이템으로 만듦 */
+  display: flex; /* grid 대신 flex 사용 -> 한 줄로 나열 */
+  justify-content: center; /* 중앙 정렬 */
+  align-items: center;
+  gap: 10px; /* 버튼 사이 간격 */
+
+  /* flex 아이템으로서 공간을 차지하도록 설정 */
+  flex-grow: 1;
+}
+
+/* 개별 버튼 스타일 수정 (오른쪽 액션 버튼과 유사하게) */
+.tool-button.active {
+  background-color: rgba(255, 69, 0, 0.6); /* JBUH 강조 색상 */
+  border-color: rgba(255, 69, 0, 0.8);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 10px rgba(255, 69, 0, 0.3);
+}
+
+.tool-button:hover {
+  background-color: rgba(255, 255, 255, 0.2);
+  transform: translateY(-2px); /* 살짝 떠오르는 효과 */
+}
+
 </style>
