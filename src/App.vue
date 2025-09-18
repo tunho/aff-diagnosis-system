@@ -1,6 +1,6 @@
 <template>
   <div id="app-wrapper">
-    <AppHeader v-if="!$route.meta.hideHeader" />
+    
 
     <main :class="{ 'content-with-header': !$route.meta.hideHeader }">
       <router-view />

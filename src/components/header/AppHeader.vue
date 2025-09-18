@@ -10,18 +10,17 @@
     </div>
 
     <div v-if="uiStore.isHeaderButtonTrayVisible" class="header-button-tray">
-          <button 
-            v-for="button in uiStore.headerButtons" 
-            :key="button.id"
-            class="tool-button"
-            :class="{ 'active': uiStore.activeTool === button.id }"
-            :title="button.label"
-            @click="onHeaderButtonClick(button.id)"
-          >
-            {{ button.icon }}
-          </button>
-        </div>
-
+      <button
+        v-for="button in uiStore.headerButtons"
+        :key="button.id"
+        class="tool-button"
+        :class="{ active: button.type === 'tool' && uiStore.activeTool === button.id }"
+        :title="button.label"
+        @click="onHeaderButtonClick(button.id, button.type)"
+      >
+        {{ button.icon }}
+      </button>
+    </div>
     <div class="header-section header-right">
       <div v-if="authStore.isAuthenticated" class="user-info">
         <span class="user-name">{{ authStore.user?.displayName || '사용자' }}</span>
@@ -59,8 +58,12 @@ import {auth} from "../../firebase";
 import { useUiStore } from '../../stores/ui'
 import type {HeaderButton, MouseTool} from '../../stores/ui';
 
-const uiStore = useUiStore()
+const emit = defineEmits<{
+  (e: 'tool-click', id: MouseTool): void
+  (e: 'reset'): void
+}>()
 
+const uiStore = useUiStore()
 const authStore = useAuthStore();
 const router = useRouter();
 const route = useRoute();
@@ -100,10 +103,13 @@ const goToHelp = () => {
   // router.push({ name: 'Help' }); // 실제 도움말 페이지 라우트
 };
 
-const onHeaderButtonClick = (buttonId: string) => {
-  uiStore.setActiveTool(buttonId as MouseTool)
+const onHeaderButtonClick = (id: string, type: 'tool' | 'action') => {
+  if (type === 'action' && id === 'reset') {
+    emit('reset')                     // ✅ reset은 이벤트로만 올림
+  } else {
+    emit('tool-click', id as MouseTool) // ✅ tool은 선택 이벤트로 올림
+  }
 }
-
 </script>
 
 <style scoped>
@@ -368,11 +374,6 @@ const onHeaderButtonClick = (buttonId: string) => {
     padding: 3px 6px;
   }
 }
-
-
-
-
-
 .app-header {
   display: flex;
   justify-content: space-between;

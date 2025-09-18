@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import {ref, onMounted, computed, watch, nextTick, onUnmounted} from 'vue'; // onUnmounted 추가
-import type { UploadedFile, ImageState } from '../types/index.ts'; // 타입 정의 필요
+import {ref, onMounted, watch, nextTick} from 'vue'; // onUnmounted 추가
+import type { UploadedFile } from '../types/index.ts'; // 타입 정의 필요
 import { useUiStore } from '../stores/ui'
 import type { HeaderButton } from '../stores/ui'
-
+import { useCanvasTransform } from '../composables/useCanvasTransform';
+import { useWindowLevel } from '../composables/useWindowLevel';
+import { useMouseManager } from '../composables/useMouseManager';
 type ImageSource = ArrayBuffer | string;
 const uiStore = useUiStore()
 
@@ -24,161 +26,29 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'prev-file'): void;
   (e: 'next-file'): void;
+
 }>()
 // 2. Template Ref: 캔버스 요소를 참조하기 위해 내부 변수를 선언합니다.
 const imageCanvas = ref<HTMLCanvasElement | null>(null);
 const currentImage = ref<HTMLImageElement | null>(null);
-const originalPixelData = ref<ImageData | null>(null) // 원본 픽셀 데이터 저장용
 const canvasX = ref(0);
 const canvasY = ref(0);
 const canvasScale = ref(1);
-const windowCenter = ref(127) // 중간 밝기 (8-bit 기준)
-const windowWidth = ref(255)  // 최대 대비 (모든 범위)
 
-const state = ref({
-  scale: 1,
-  offsetX: 0,
-  offsetY: 0,
-  isDragging: false,
-  isRightDragging: false,
-  lastX: 0,
-  lastY: 0
-})
+const {
+  setOriginalPixelData,
+  adjust,             // ← 드래그로 밝기/대비 조절
+  resetWindowLevel,   // ← 새 이미지/프레임 로드시 초기화
+} = useWindowLevel(imageCanvas);
 
+const { transformState, canvasStyle, pan, zoom, resetTransform } = useCanvasTransform();
 
-const canvasStyle = computed(() => ({
-  transform: `translate(${state.value.offsetX}px, ${state.value.offsetY}px) scale(${state.value.scale})`,
-  transformOrigin: "0 0"
-}))
-
-
-const handleMouseDown = (e: MouseEvent) => {
-  if (e.button === 0) { // 왼쪽 버튼 → pan
-    e.preventDefault() // 기본 컨텍스트 메뉴 막기
-    state.value.isDragging = true
-    state.value.lastX = e.clientX
-    state.value.lastY = e.clientY
-  } else if (e.button === 2) { // 오른쪽 버튼 → zoom
-    e.preventDefault() // 기본 컨텍스트 메뉴 막기
-    state.value.isRightDragging = true
-    state.value.lastY = e.clientY
-  }
-
-  // ✅ 어떤 버튼이든 눌렸을 때, window에서 mouseup 이벤트를 감지하도록 리스너를 추가합니다.
-  window.addEventListener("mouseup", handleMouseUp)
-}
-
-
-
-const handleMouseMove = (e: MouseEvent) => {
-  // 왼쪽 버튼 드래그 → pan
-  
-  if (state.value.isDragging) {
-    const dx = e.clientX - state.value.lastX;
-    const dy = e.clientY - state.value.lastY;
-
-
-    switch (uiStore.activeTool) {
-    case 'pan':
-      // 💡 activeTool이 'pan'일 경우: 이미지 이동 로직 수행
-      state.value.offsetX += dx;
-      state.value.offsetY += dy;
-
-      break;
-    
-    case 'window-level':
-      // 💡 activeTool이 'window-level'일 경우: 밝기/대비 조절 로직 수행
-      // 좌우 움직임(dx)은 밝기(windowCenter)를, 상하 움직임(dy)은 대비(windowWidth)를 조절
-      windowCenter.value += dx * 0.5; // 감도 조절 (필요에 따라 값 변경)
-      windowWidth.value -= dy * 0.5;   // 위로 올리면 대비가 높아지도록 dy에 음수 부호
-
-      // 대비(width)는 음수가 될 수 없으므로 최소값을 1로 제한
-      if (windowWidth.value < 1) {
-        windowWidth.value = 1;
-      }
-      
-      applyWindowLevel(); // 변경된 값으로 캔버스 즉시 업데이트
-      break;
-    
-    default:
-      // 기본 도구가 설정되지 않았을 경우, 이동을 기본값으로 사용
-      state.value.offsetX += dx;
-      state.value.offsetY += dy;
-      break;
-    
-  
-  
-}
-    state.value.lastX = e.clientX
-    state.value.lastY = e.clientY
-
-}
-  
-
-  // 오른쪽 버튼 드래그 → zoom
-  if (state.value.isRightDragging) {
-    const dy = e.clientY - state.value.lastY
-    const zoomSensitivity = 0.003
-    const delta = 1 + dy * zoomSensitivity
-
-    const rect = imageCanvas.value!.getBoundingClientRect()
-    const offsetX = e.clientX - rect.left
-    const offsetY = e.clientY - rect.top
-
-    const x = (offsetX - state.value.offsetX) / state.value.scale
-    const y = (offsetY - state.value.offsetY) / state.value.scale
-
-    state.value.scale *= delta
-    state.value.offsetX = offsetX - x * state.value.scale
-    state.value.offsetY = offsetY - y * state.value.scale
-
-    state.value.lastY = e.clientY
-  }
-}
-
-const applyWindowLevel = () => {
-  if (!imageCanvas.value || !originalPixelData.value) return;
-  const ctx = imageCanvas.value.getContext('2d');
-  if (!ctx) return;
-
-  const originalData = originalPixelData.value.data;
-  const newImageData = ctx.createImageData(originalPixelData.value.width, originalPixelData.value.height);
-  const newData = newImageData.data;
-
-  const lower = windowCenter.value - (windowWidth.value / 2);
-  const upper = windowCenter.value + (windowWidth.value / 2);
-
-  for (let i = 0; i < originalData.length; i += 4) {
-    const intensity = originalData[i]; // Grayscale 이미지로 가정
-    let newIntensity = 0;
-
-    if (intensity <= lower) {
-      newIntensity = 0;
-    } else if (intensity >= upper) {
-      newIntensity = 255;
-    } else {
-      newIntensity = ((intensity - lower) / windowWidth.value) * 255;
-    }
-    
-    newData[i] = newIntensity;
-    newData[i+1] = newIntensity;
-    newData[i+2] = newIntensity;
-    newData[i+3] = 255;
-  }
-  
-  ctx.putImageData(newImageData, 0, 0);
-};
-
-const handleMouseUp = (e: MouseEvent) => {
-  state.value.isDragging = false
-  state.value.isRightDragging = false
-  window.removeEventListener("mouseup", handleMouseUp)
-}
-
-
-
-// 3. 렌더링 로직: 여기에 그림 그리는 함수들이 있어야 합니다.
-// (이전 DicomViewer.vue에 있던 함수들을 가져와야 합니다)
+const { handleMouseDown, handleMouseMove, handleMouseUp, handleMouseLeave, handleContextMenu } =
+  useMouseManager(imageCanvas, uiStore, {
+    pan,                   
+    zoom,                   
+    adjustWindowLevel: adjust, 
+  });
 
 const draw = () => {
   if (!imageCanvas.value || !currentImage.value) return;
@@ -235,19 +105,11 @@ const loadImageFile = async (source: ImageSource, type?: string) => {
       
       // 1. 먼저 이미지를 캔버스에 그립니다.
       draw();
-     
-      // ▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼ 이 부분을 추가하세요 ▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        // 2. 그려진 캔버스에서 원본 픽셀 데이터를 추출하여
-        //    'originalPixelData' ref에 저장합니다.
-        originalPixelData.value = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      }
 
-      // 3. 새 이미지를 위한 밝기/대비 값을 기본값으로 초기화합니다.
-      windowCenter.value = 127; // 8-bit 이미지의 중간값
-      windowWidth.value = 255;  // 8-bit 이미지의 전체 범위
-      // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
+      setOriginalPixelData(); // 현재 캔버스 픽셀을 원본으로 스냅샷
+      resetWindowLevel();     
+      resetTransform();
+
 
       resolve();
     };
@@ -289,11 +151,25 @@ const renderDicomFrame = (frameIndex: number) => {
       canvasY.value = (containerHeight - displayHeight) / 2;
 
       ctx.putImageData(frameData, 0, 0);
+      setOriginalPixelData();
+      resetWindowLevel();
       
     }
   }
 };
+const onResetClick = () => {
+  resetTransform();     // pan/zoom 초기화
+  resetWindowLevel();   // 밝기/대비 초기화
+  // activeTool은 변경하지 않음 → 버튼 하이라이트 유지
+};
 
+
+defineExpose<{ onResetClick: () => void }>({ onResetClick})
+
+// 🔸 헤더에서 triggerReset()이 호출될 때마다 실행
+watch(() => uiStore.resetTick, () => {
+  onResetClick();
+});
 
 
 watch(() => props.currentFile, (newFile) => {
@@ -324,6 +200,7 @@ watch(() => props.currentFile, (newFile) => {
     }
   }
 }, { deep: true });
+
 watch(() => props.isShowingResultImage, (isResultView) => {
   const file = props.currentFile;
   if (file && file.type === 'image') {
@@ -344,8 +221,9 @@ watch(() => props.currentDicomFrame, (newFrame) => {
   }
 });
 
-// 4. Watch: 부모가 주는 파일(prop)이 바뀌면 렌더링 로직을 실행합니다.
+
 const isMounted = ref(false);
+
 onMounted(() => {
   isMounted.value = true;
   
@@ -362,7 +240,6 @@ onMounted(() => {
     }
   }
 });
-
 
 </script>
 
@@ -416,7 +293,6 @@ onMounted(() => {
     </div>
 
   </div>
-
 </template>
 
 <style scoped>

@@ -1,7 +1,9 @@
 <template>
+    <AppHeader
+    @tool-click="onHeaderToolClick"
+    @reset="onHeaderReset"
+  />
   <BaseView>
-
-
     <div
         class="dicom-viewer-container"
         @dragover.prevent="onDragOver"
@@ -26,11 +28,11 @@
         <div class="spinner"></div>
         <p>파일 로딩 중...</p>
       </div>
-
-
-      <div v-if="uploadedFiles.length > 0" class="viewer-layout">
+        <div v-if="uploadedFiles.length > 0" class="viewer-layout">
 
         <ViewerCanvas
+            ref="canvasRef" 
+            :active-tool="uiStore.activeTool"
             :current-file="currentFile"
             :isShowingResultImage="isShowingResultImage"  
             :current-dicom-frame="currentDicomFrame"
@@ -50,22 +52,17 @@
             :dicomTags = "dicomTags" 
             :currentDicomFrame = "currentDicomFrame"
             :totalDicomFrames = "totalDicomFrames"
-            :isShowingResultImage = "!!currentFile?.result?.resultImageUrl"
+            :isShowingResultImage = "isShowingResultImage"
             @select-file="selectFile"
             @remove-file="removeFile"
             @reset-viewer="resetViewer"
             @toggle-image="toggleImage" >
 
         </ViewerSidebar>
-
-        
-        
       </div>
-    
     </div>
   </BaseView>
 </template>
-
 <script setup lang="ts">
 import {ref, onMounted, computed, watch, nextTick, onUnmounted} from 'vue';
 import ViewerSidebar from '../../components/ViewerSidebar.vue';
@@ -73,29 +70,16 @@ import ViewerCanvas from '../../components/ViewerCanvas.vue';
 import BaseView from "../BaseView.vue";
 import * as dicomParser from 'dicom-parser';
 import axios from 'axios'; // 추가
-import { useUiStore } from '../../stores/ui'
+import { useUiStore, type MouseTool } from '../../stores/ui'
 import type { HeaderButton } from '../../stores/ui'
+import AppHeader from "../../components/header/AppHeader.vue";
+import { parseDicomFile} from '../../lib/dicom/parse';
+import type {UploadedFile} from "../../types/index"
 
-
- 
 // --- 타입 정의 ---
-interface UploadedFile {
-  file: File;
-  type: 'image' | 'dicom';
-  data: ArrayBuffer;
-  info: { name: string; size: number; type: string; lastModified: number };
-  dicomTags?: Record<string, { value: any; vr: string; length: number; position: number }>;
-  dicomPixelData?: Uint8Array;
-  dicomImageFrames?: ImageData[];
-  result?: {
-    imgType: string;
-    affCount: number;
-    resultImageUrl: string;
-  };
-}
+
 
 // --- 반응형 상태 변수들 ---
-
 const isDragging = ref(false);
 const isLoading = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -112,7 +96,6 @@ const currentFile = computed(() => {
   return null;
 });
 
-const fileLoaded = computed(() => currentFile.value !== null);
 const currentFileType = computed(() => currentFile.value?.type || null);
 const fileInfo = computed(() => currentFile.value?.info || null);
 const dicomTags = computed(() => currentFile.value?.dicomTags || {});
@@ -126,7 +109,6 @@ const currentFileDisplayIndex = computed(() =>
 );
 // 업로드된 전체 파일 개수
 const totalUploadedFiles = computed(() => uploadedFiles.value.length);
-
 
 // --- 드래그 앤 드롭 이벤트 핸들러 ---
 const onDragOver = (event: DragEvent) => {
@@ -180,7 +162,8 @@ const handleFiles = async (files: File[]) => {
           size: file.size,
           type: file.type,
           lastModified: file.lastModified,
-        },
+        }
+        ,
       };
 
       if (fileName.endsWith('.dcm') || file.type === 'application/dicom') {
@@ -231,39 +214,114 @@ const selectFile = (index: number) => {
 
 // 백엔드로 파일 전송 
 const isResultReady = ref(false);  // 백엔드 처리 완료 여부
-const resultImageUrl = ref<string | undefined>(undefined); // 백엔드에서 받은 이미지 URL
-const imgType = ref<string>('');                 // 이미지 타입
-const affCount = ref<number | null>(null);               // 검출 개수
-const visible = ref(false);
+
+// 공용: ImageData -> File (PNG/JPEG)
+function imageDataToFile(
+  img: ImageData,
+  filename = 'frame.png',
+  type: 'image/png' | 'image/jpeg' = 'image/png',
+  quality?: number
+): Promise<File> {
+  return new Promise((resolve, reject) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return reject(new Error('Canvas 2D context not available'));
+    ctx.putImageData(img, 0, 0);
+
+    canvas.toBlob((blob) => {
+      if (!blob) return reject(new Error('이미지 변환 실패'));
+      resolve(new File([blob], filename, { type }));
+    }, type, quality);
+  });
+}
+
+// Blob을 File로 보장(파일명이 없으면 추정)
+function asFile(b: Blob, fallbackName = 'upload.png'): File {
+  if (b instanceof File) return b;
+  const inferred = b.type?.includes('jpeg') ? 'jpg'
+                 : b.type?.includes('png') ? 'png'
+                 : 'png';
+  const name = /\.[a-z0-9]+$/i.test(fallbackName) ? fallbackName : `${fallbackName}.${inferred}`;
+  const type = b.type || (inferred === 'jpg' ? 'image/jpeg' : 'image/png');
+  return new File([b], name, { type });
+}
+
+// 업로드용 파일 결정
+const getUploadableFile = async (): Promise<File> =>  {
+  const cf = currentFile.value!;
+  const originalBlob = cf.file as File | Blob | undefined;
+  if (!originalBlob) throw new Error('업로드할 파일이 없습니다.');
+
+  const original = asFile(originalBlob, (originalBlob as File).name || 'upload.png');
+  const name = original.name || 'upload.png';
+  const ext = name.split('.').pop()?.toLowerCase() || '';
+  const mime = original.type?.toLowerCase() || '';
+
+  const isDicom = ext === 'dcm' || mime === 'application/dicom' || mime === 'application/dicom+json';
+  const isImage = /^image\/(png|jpeg)$/.test(mime) || ['png', 'jpg', 'jpeg'].includes(ext);
+
+  // DICOM: 렌더링된 프레임을 PNG로 변환해서 보냄
+  if (isDicom) {
+    if (cf.dicomImageFrames?.length) {
+      const idx = Math.max(
+        0,
+        Math.min(
+          (typeof currentDicomFrame === 'number' ? currentDicomFrame : 0),
+          cf.dicomImageFrames.length - 1
+        )
+      );
+      const frame = cf.dicomImageFrames[idx];
+      const outName = name.replace(/\.dcm$/i, '') + `_f${idx}.png`;
+      return imageDataToFile(frame, outName, 'image/png');
+    }
+    // 아직 프레임이 없다면(파싱 전) 원본 DICOM 그대로 전송(백엔드가 처리 가능할 때)
+    return original;
+  }
+
+  // PNG/JPG: 원본 그대로 전송
+  if (isImage) return original;
+
+  // 그 외 타입: 일단 원본 전송(백엔드가 거를 수 있게)
+  return original;
+};
+
+// 백엔드 전송
 const uploadFileToBackend = async (): Promise<void> => {
   if (!currentFile.value) return;
 
-  const formData = new FormData();
-  formData.append('file', currentFile.value.file); 
-
+  isResultReady.value = false;
   try {
-    const response = await axios.post<{ 
+    const fileToSend = await getUploadableFile();
+
+    const formData = new FormData();
+    formData.append('file', fileToSend, fileToSend.name); // filename 명시
+
+    const response = await axios.post<{
       imgtype: string;
       aff_count: number;
-      result_image: string;
+      result_image: string | null;
     }>('http://localhost:8000/upload/predict', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' }
+      // axios는 boundary를 자동 지정하므로 이 헤더는 생략 가능 (있어도 동작)
+      headers: { 'Content-Type': 'multipart/form-data' },
     });
+
     currentFile.value.result = {
-      imgType : response.data.imgtype,
-      affCount : response.data.aff_count,
-      resultImageUrl : `http://localhost:8000/${response.data.result_image}`
-    }
-    
+      imgType: response.data.imgtype,
+      affCount: response.data.aff_count,
+      // ← 여기 문자열 리터럴 버그 있었음. 백틱으로 수정!
+      resultImageUrl: response.data.result_image
+        ? `http://localhost:8000/${response.data.result_image}`
+        : '',
+    };
   } catch (error) {
     console.error('업로드 실패:', error);
     alert('업로드 중 오류가 발생했습니다.');
+  } finally {
+    isResultReady.value = true;
   }
-  isResultReady.value = true
-
 };
-
-
 
 const removeFile = (index: number) => {
   if (confirm(`"${uploadedFiles.value[index].info.name}" 파일을 목록에서 제거하시겠습니까?`)) {
@@ -283,7 +341,6 @@ const removeFile = (index: number) => {
 
 const isShowingResultImage = ref(false);
 const isProcessing = ref(false); // 분석 중 상태
-const buttonLabel = ref(computed(() => isShowingResultImage.value ? '원본 보기' : '분석 하기'));
 
 const toggleImage = async () => {
   if (!currentFile.value || isProcessing.value) return;
@@ -309,7 +366,7 @@ const toggleImage = async () => {
     }
   } else {
     // 원본 보기로 돌아갈 때도 상태만 변경
-    isShowingResultImage.value = false;
+    isShowingResultImage.value = !(isShowingResultImage.value);
   }
 };
 // --- DICOM 파일 파싱 및 렌더링 ---
@@ -321,142 +378,6 @@ function getDicomNumber(tag: any, defaultValue: number): number {
   return isNaN(num) ? defaultValue : num;
 }
 
-const parseDicomFile = async (uploadedFileEntry: UploadedFile) => {
-  try {
-    const byteArray = new Uint8Array(uploadedFileEntry.data);
-    const dataSet = dicomParser.parseDicom(byteArray);
-
-    const tags: Record<string, { value: any; vr: string; length: number; position: number }> = {};
-    for (const tag in dataSet.elements) {
-      const element = dataSet.elements[tag];
-      let value: any = null;
-
-      if (element.length > 0) {
-        try {
-          switch (element.vr) {
-            case 'AE': case 'AS': case 'CS': case 'DA': case 'DS': case 'DT': case 'IS': case 'LO':
-            case 'LT': case 'PN': case 'SH': case 'ST': case 'TM': case 'UI': case 'UR': case 'UT': case 'UC':
-              value = dataSet.string(tag);
-              break;
-            case 'FL': value = dataSet.float(tag); break;
-            case 'FD': value = dataSet.double(tag); break;
-            case 'SL': value = dataSet.int32(tag); break;
-            case 'SS': value = dataSet.int16(tag); break;
-            case 'UL': value = dataSet.uint32(tag); break;
-            case 'US': value = dataSet.uint16(tag); break;
-            case 'OB': case 'OW': case 'OF': case 'SQ': case 'UN': case 'AT':
-              value = `(Binary data ${tag} or Complex VR: ${element.vr}, Data Offset: ${element.dataOffset}, Length: ${element.length})`;
-              break;
-            default:
-              try { value = dataSet.string(tag); } catch (strError) { value = `(Unhandled VR or Parsing error for ${tag}: ${element.vr}, ${strError})`; }
-              break;
-          }
-        } catch (e: any) {
-          value = `(Parsing error for ${tag} [${element.vr}]: ${e.message || e})`;
-        }
-      }
-      tags[tag] = {
-        value: value,
-        vr: element.vr ?? "UN", // 수정
-        length: element.length,
-        position: element.dataOffset,
-      };
-    }
-    uploadedFileEntry.dicomTags = tags;
-
-    const pixelDataElement = dataSet.elements['x7fe00010'];
-    if (pixelDataElement) {
-      uploadedFileEntry.dicomPixelData = new Uint8Array(
-          uploadedFileEntry.data,
-          pixelDataElement.dataOffset,
-          pixelDataElement.length
-      );
-
-      const rows = getDicomNumber(tags['x00280010'], 1);
-      const cols = getDicomNumber(tags['x00280011'], 1);
-      const samplesPerPixel = getDicomNumber(tags['x00280002'], 1);
-      const bitsAllocated = getDicomNumber(tags['x00280100'], 8);
-      const photometricInterpretation = tags['x00280004']?.value || 'MONOCHROME2';
-      const pixelRepresentation = getDicomNumber(tags['x00280103'], 0);
-      const numFrames = getDicomNumber(tags['x00280008'], 1);
-
-      const windowCenterTag = tags['x00281050']?.value;
-      const windowWidthTag  = tags['x00281051']?.value;
-      const windowCenter = typeof windowCenterTag === 'string' ? Number(windowCenterTag.split('\\')[0]) : 0;
-      const windowWidth  = typeof windowWidthTag === 'string' ? Number(windowWidthTag.split('\\')[0]) : 0;
-
-      const rescaleSlope = getDicomNumber(tags['x00281053'], 1);
-      const rescaleIntercept = getDicomNumber(tags['x00281052'], 0);
-
-      const frames: ImageData[] = [];
-      const pixelBufferGlobal = uploadedFileEntry.dicomPixelData;
-
-      for (let i = 0; i < numFrames; i++) {
-        const frameByteLength = rows * cols * samplesPerPixel * (bitsAllocated / 8);
-        const frameOffset = i * frameByteLength;
-        const pixelBuffer = pixelBufferGlobal.slice(frameOffset, frameOffset + frameByteLength);
-
-        const imageData = new ImageData(cols, rows);
-
-        const wc = windowCenter !== 0 ? windowCenter : 40;
-        const ww = windowWidth !== 0 ? windowWidth : 120;
-        const lowerBound = wc - ww / 2;
-        const upperBound = wc + ww / 2;
-
-        for (let y = 0; y < rows; y++) {
-          for (let x = 0; x < cols; x++) {
-            const pixelIndex = y * cols + x;
-            const bufferIndex = samplesPerPixel === 1 ? pixelIndex : pixelIndex * samplesPerPixel;
-            let pixelValue = 0;
-
-            if (bitsAllocated === 8) {
-              pixelValue = pixelBuffer[bufferIndex];
-            } else if (bitsAllocated === 16) {
-              const lo = pixelBuffer[bufferIndex * 2];
-              const hi = pixelBuffer[bufferIndex * 2 + 1];
-              pixelValue = (hi << 8) | lo;
-              if (pixelRepresentation === 1 && pixelValue & 0x8000) {
-                pixelValue = pixelValue - 0x10000;
-              }
-            } else {
-              pixelValue = 0;
-              console.warn(`Unsupported bitsAllocated in rendering: ${bitsAllocated}`);
-            }
-
-            const finalPixelValue = pixelValue * rescaleSlope + rescaleIntercept;
-
-            let grayValue = 0;
-            if (finalPixelValue <= lowerBound) {
-              grayValue = 0;
-            } else if (finalPixelValue > upperBound) {
-              grayValue = 255;
-            } else {
-              grayValue = Math.floor(((finalPixelValue - lowerBound) / ww) * 255);
-              grayValue = Math.max(0, Math.min(255, grayValue));
-            }
-
-            if (photometricInterpretation === 'MONOCHROME1') {
-              grayValue = 255 - grayValue;
-            }
-
-            const dataIndex = (y * cols + x) * 4;
-            imageData.data[dataIndex] = grayValue;
-            imageData.data[dataIndex + 1] = grayValue;
-            imageData.data[dataIndex + 2] = grayValue;
-            imageData.data[dataIndex + 3] = 255;
-          }
-        }
-        frames.push(imageData);
-      }
-      uploadedFileEntry.dicomImageFrames = frames;
-    } else {
-      console.warn('DICOM Pixel Data (7FE0,0010) element not found in the dataset.');
-    }
-  } catch (error: any) {
-    console.error('DICOM file parsing or rendering error:', error);
-    throw new Error(`DICOM 파일 처리 중 오류가 발생했습니다: ${error.message || error}`);
-  }
-};
 
 // --- 파일 또는 DICOM 프레임 내비게이션 ---
 const prevFile = async () => {
@@ -488,6 +409,7 @@ const resetViewer = () => {
   currentFileIndex.value = null;
 
   // 2. 나머지 부모 상태를 초기화합니다.
+  uiStore.hideHeaderButtonTray()
   resetState();
 };
 
@@ -510,26 +432,25 @@ const handleKeyDown = (event: KeyboardEvent) => {
   }
 };
 
-
-
 const uiStore = useUiStore()
 
-// 헤더에 표시할 9개의 버튼 데이터
-const myNineButtons: HeaderButton[] = [
-  { id: 'ruler',        label: '측정',        icon: '📏' },
-  { id: 'zoom',         label: '돋보기',      icon: '🔍' },
-  { id: 'pan',          label: '이동',        icon: '✥' }, // 십자가 화살표 특수문자
-  { id: 'mode-3d',      label: '3D 전환',     icon: '🧊' },
-  { id: 'window-level', label: '밝기/대비',   icon: '☀️' },
-  { id: 'capture',      label: '캡처',        icon: '📷' },
-  { id: 'roi-box',      label: '관심영역',    icon: '⊞' }, // 사각형 안 십자가 특수문자
-  { id: 'crosshairs',   label: '십자선',      icon: '➕' },
-  { id: 'reset',        label: '초기화',      icon: '↺' },
-]
+type ViewerCanvasExposed = { onResetClick: () => void }
+const canvasRef = ref<ViewerCanvasExposed | null>(null)
+
+const onHeaderToolClick = (id: MouseTool) => {
+  uiStore.setActiveTool(id)
+}
+
+// 헤더에서 올라온 reset 처리: 자식 메서드 직접 호출
+const onHeaderReset = () => {
+  canvasRef.value?.onResetClick()   // ✅ activeTool은 건드리지 않음
+}
+
 
 watch(uploadedFiles, (newFiles) => {
+  
   if (newFiles.length > 0) {
-    uiStore.showHeaderButtonTray(myNineButtons)
+    uiStore.showHeaderButtonTray()
   } else {
     uiStore.hideHeaderButtonTray()
   }
