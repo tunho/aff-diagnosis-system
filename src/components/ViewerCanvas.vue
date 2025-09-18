@@ -36,6 +36,7 @@ const canvasY = ref(0);
 const canvasScale = ref(1);
 
 const {
+  windowState,
   setOriginalPixelData,
   adjust,             // ← 드래그로 밝기/대비 조절
   resetWindowLevel,   // ← 새 이미지/프레임 로드시 초기화
@@ -244,6 +245,7 @@ onMounted(() => {
 </script>
 
 <template>
+
     <div
       class="viewer-main-area"
       ref="container"
@@ -258,6 +260,11 @@ onMounted(() => {
       class="image-canvas"
       :style="canvasStyle"
     ></canvas>
+
+    <div class="voi-hud">
+      W: {{ Math.round(windowState.width) }}
+      &nbsp;&nbsp;L: {{ Math.round(windowState.center) }}
+    </div>
 
     <div v-if="props.currentFile" class="dicom-nav-overlay">
       
@@ -291,6 +298,7 @@ onMounted(() => {
       </button>
 
     </div>
+    
 
   </div>
 </template>
@@ -347,5 +355,24 @@ onMounted(() => {
   font-size: 1.1rem;
   font-weight: 600;
   color: #ff4500; /* JBUH 오렌지 */
+}
+
+.canvas-wrap {
+  position: relative;
+  display: inline-block; /* 캔버스 크기에 맞춰 감싸기 */
+}
+
+.voi-hud {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 6px;
+  font: 30px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #eee;
+  background: rgba(0,0,0,0.45);
+  border-radius: 4px;
+  user-select: none;
+  pointer-events: none; /* HUD가 드래그/줌 방해하지 않도록 */
+  letter-spacing: 0.2px;
 }
 </style>

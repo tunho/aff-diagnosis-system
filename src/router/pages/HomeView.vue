@@ -68,13 +68,13 @@ import {ref, onMounted, computed, watch, nextTick, onUnmounted} from 'vue';
 import ViewerSidebar from '../../components/ViewerSidebar.vue';
 import ViewerCanvas from '../../components/ViewerCanvas.vue';
 import BaseView from "../BaseView.vue";
-import * as dicomParser from 'dicom-parser';
 import axios from 'axios'; // 추가
 import { useUiStore, type MouseTool } from '../../stores/ui'
-import type { HeaderButton } from '../../stores/ui'
 import AppHeader from "../../components/header/AppHeader.vue";
 import { parseDicomFile} from '../../lib/dicom/parse';
 import type {UploadedFile} from "../../types/index"
+import { readFileAsArrayBuffer } from '../../lib/file/readers';
+import { getUploadableFile, uploadPredict } from '../../services/predictUploader';
 
 // --- 타입 정의 ---
 
@@ -193,14 +193,7 @@ const handleFiles = async (files: File[]) => {
 
 };
 
-const readFileAsArrayBuffer = (file: File): Promise<ArrayBuffer> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => resolve(e.target?.result as ArrayBuffer);
-    reader.onerror = (error) => reject(error);
-    reader.readAsArrayBuffer(file);
-  });
-};
+
 
 // --- 파일 선택 및 제거 ---
 const selectFile = (index: number) => {
@@ -216,12 +209,12 @@ const selectFile = (index: number) => {
 const isResultReady = ref(false);  // 백엔드 처리 완료 여부
 
 // 공용: ImageData -> File (PNG/JPEG)
-function imageDataToFile(
+const imageDataToFile = (
   img: ImageData,
   filename = 'frame.png',
   type: 'image/png' | 'image/jpeg' = 'image/png',
   quality?: number
-): Promise<File> {
+): Promise<File>  => {
   return new Promise((resolve, reject) => {
     const canvas = document.createElement('canvas');
     canvas.width = img.width;
@@ -236,7 +229,6 @@ function imageDataToFile(
     }, type, quality);
   });
 }
-
 // Blob을 File로 보장(파일명이 없으면 추정)
 function asFile(b: Blob, fallbackName = 'upload.png'): File {
   if (b instanceof File) return b;
@@ -248,72 +240,21 @@ function asFile(b: Blob, fallbackName = 'upload.png'): File {
   return new File([b], name, { type });
 }
 
-// 업로드용 파일 결정
-const getUploadableFile = async (): Promise<File> =>  {
-  const cf = currentFile.value!;
-  const originalBlob = cf.file as File | Blob | undefined;
-  if (!originalBlob) throw new Error('업로드할 파일이 없습니다.');
-
-  const original = asFile(originalBlob, (originalBlob as File).name || 'upload.png');
-  const name = original.name || 'upload.png';
-  const ext = name.split('.').pop()?.toLowerCase() || '';
-  const mime = original.type?.toLowerCase() || '';
-
-  const isDicom = ext === 'dcm' || mime === 'application/dicom' || mime === 'application/dicom+json';
-  const isImage = /^image\/(png|jpeg)$/.test(mime) || ['png', 'jpg', 'jpeg'].includes(ext);
-
-  // DICOM: 렌더링된 프레임을 PNG로 변환해서 보냄
-  if (isDicom) {
-    if (cf.dicomImageFrames?.length) {
-      const idx = Math.max(
-        0,
-        Math.min(
-          (typeof currentDicomFrame === 'number' ? currentDicomFrame : 0),
-          cf.dicomImageFrames.length - 1
-        )
-      );
-      const frame = cf.dicomImageFrames[idx];
-      const outName = name.replace(/\.dcm$/i, '') + `_f${idx}.png`;
-      return imageDataToFile(frame, outName, 'image/png');
-    }
-    // 아직 프레임이 없다면(파싱 전) 원본 DICOM 그대로 전송(백엔드가 처리 가능할 때)
-    return original;
-  }
-
-  // PNG/JPG: 원본 그대로 전송
-  if (isImage) return original;
-
-  // 그 외 타입: 일단 원본 전송(백엔드가 거를 수 있게)
-  return original;
-};
-
 // 백엔드 전송
+const API_BASE_URL = 'http://localhost:8000';
+
 const uploadFileToBackend = async (): Promise<void> => {
   if (!currentFile.value) return;
 
   isResultReady.value = false;
   try {
-    const fileToSend = await getUploadableFile();
-
-    const formData = new FormData();
-    formData.append('file', fileToSend, fileToSend.name); // filename 명시
-
-    const response = await axios.post<{
-      imgtype: string;
-      aff_count: number;
-      result_image: string | null;
-    }>('http://localhost:8000/upload/predict', formData, {
-      // axios는 boundary를 자동 지정하므로 이 헤더는 생략 가능 (있어도 동작)
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
+    const fileToSend = await getUploadableFile(currentFile.value, currentDicomFrame.value);
+    const res = await uploadPredict(fileToSend, API_BASE_URL);
 
     currentFile.value.result = {
-      imgType: response.data.imgtype,
-      affCount: response.data.aff_count,
-      // ← 여기 문자열 리터럴 버그 있었음. 백틱으로 수정!
-      resultImageUrl: response.data.result_image
-        ? `http://localhost:8000/${response.data.result_image}`
-        : '',
+      imgType: res.imgtype,
+      affCount: res.aff_count,
+      resultImageUrl: res.result_image ? `${API_BASE_URL}/${res.result_image}` : '',
     };
   } catch (error) {
     console.error('업로드 실패:', error);

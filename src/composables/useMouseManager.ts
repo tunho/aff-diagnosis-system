@@ -54,6 +54,7 @@ export const useMouseManager = (
           break;
         case 'ruler' :
           /* */
+          break
         case 'zoom' :
           state.value.isRightDragging = true;
           state.value.lastY = e.clientY;

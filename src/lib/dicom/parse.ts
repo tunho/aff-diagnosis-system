@@ -1,18 +1,10 @@
 // parseDicomFile.ts
 import { isRef, type Ref } from 'vue'
 import * as dicomParser from 'dicom-parser'
+import type { UploadedFile } from '../../types';
 
 // (이미 있다면 기존 것 사용)
-export interface UploadedFile {
-  file: File;
-  type: 'image' | 'dicom';
-  data: ArrayBuffer;
-  info: { name: string; size: number; type: string; lastModified: number };
-  dicomTags?: Record<string, { value: any; vr: string; length: number; position: number }>;
-  dicomImageFrames?: ImageData[];
-  dicomPixelData?: Uint8Array;
-  result?: { imgType: string; affCount: number; resultImageUrl: string };
-}
+
 
 // (이미 있다면 기존 것 사용)
 export function getDicomNumber(tag: any, defaultValue: number): number {
