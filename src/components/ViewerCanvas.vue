@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import {ref, onMounted, watch, nextTick} from 'vue'; // onUnmounted 추가
+import {ref, onMounted, watch, nextTick, computed, isRef, type Ref } from 'vue'; // onUnmounted 추가
 import type { UploadedFile } from '../types/index.ts'; // 타입 정의 필요
 import { useUiStore } from '../stores/ui'
-import type { HeaderButton } from '../stores/ui'
 import { useCanvasTransform } from '../composables/useCanvasTransform';
 import { useWindowLevel } from '../composables/useWindowLevel';
 import { useMouseManager } from '../composables/useMouseManager';
+import { useRuler, type Point, type Measurement } from '../composables/useRuler.ts';
+import type { MouseTool } from '../stores/ui';
 type ImageSource = ArrayBuffer | string;
 const uiStore = useUiStore()
 
 // 1. 부모로부터 받을 데이터(Props) 정의
 const props = defineProps<{
-  // 1. 캔버스 렌더링에 필요한 핵심 데이터
+  activeTool: MouseTool
   currentFile: UploadedFile | null;
   currentDicomFrame: number;
   isShowingResultImage: boolean; 
@@ -34,6 +35,7 @@ const currentImage = ref<HTMLImageElement | null>(null);
 const canvasX = ref(0);
 const canvasY = ref(0);
 const canvasScale = ref(1);
+const activeToolRef = computed<MouseTool>(() => props.activeTool ?? 'none')
 
 const {
   windowState,
@@ -44,13 +46,36 @@ const {
 
 const { transformState, canvasStyle, pan, zoom, resetTransform } = useCanvasTransform();
 
-const { handleMouseDown, handleMouseMove, handleMouseUp, handleMouseLeave, handleContextMenu } =
-  useMouseManager(imageCanvas, uiStore, {
-    pan,                   
-    zoom,                   
-    adjustWindowLevel: adjust, 
-  });
 
+
+const toImagePoint = (e: MouseEvent) => {
+  const cvs = imageCanvas.value!;
+  const r = cvs.getBoundingClientRect();         // 변환(translate/scale) 적용된 실제 화면 박스
+  const xOnCanvasCss = e.clientX - r.left;       // 화면 내 캔버스 내부 CSS 좌표
+  const yOnCanvasCss = e.clientY - r.top;
+
+  // CSS → 캔버스 픽셀(내부 해상도) 변환
+  const sx = cvs.width  / r.width;
+  const sy = cvs.height / r.height;
+
+  return { x: xOnCanvasCss * sx, y: yOnCanvasCss * sy };
+};
+
+const spacing = computed(() => props.currentFile?.dicomMeta?.spacing ?? { row:1, col:1, unit:'px' as const })
+const ruler = useRuler({ toImagePoint, getSpacing: () => spacing.value })
+
+const { handleMouseDown, handleMouseMove, handleMouseUp, handleMouseLeave, handleContextMenu } =
+  useMouseManager({
+    canvasRef: imageCanvas,
+    activeTool: activeToolRef,
+    transform: { pan, zoom, windowLevel: adjust }, // ← 이름 맞춤
+    ruler: {
+      onMouseDown: ruler.onMouseDown,
+      onMouseMove: ruler.onMouseMove,
+      onMouseUp:   ruler.onMouseUp,
+      clear:       ruler.clear,
+    },
+  })
 const draw = () => {
   if (!imageCanvas.value || !currentImage.value) return;
   const ctx = imageCanvas.value.getContext('2d');
@@ -159,12 +184,42 @@ const renderDicomFrame = (frameIndex: number) => {
   }
 };
 const onResetClick = () => {
-  resetTransform();     // pan/zoom 초기화
-  resetWindowLevel();   // 밝기/대비 초기화
-  // activeTool은 변경하지 않음 → 버튼 하이라이트 유지
+  resetTransform()
+  resetWindowLevel()
+  ruler.clear()
+
+  
+}
+
+const unrefPoint = (p: Ref<Point|null> | Point | null) => (isRef(p) ? p.value : p)
+
+// 화면 좌표 변환 (없으면 null)
+const toScreen = (p: Ref<Point|null> | Point | null) => {
+  const pt = unrefPoint(p);
+  if (!pt || !imageCanvas.value) return null;
+
+  const cvs = imageCanvas.value;
+  const rCanvas = cvs.getBoundingClientRect();
+  const rContainer = cvs.parentElement?.getBoundingClientRect();
+  if (!rContainer) return null;
+
+  // 캔버스 픽셀 → CSS 좌표(변환 반영)
+  const fx = rCanvas.width  / cvs.width;
+  const fy = rCanvas.height / cvs.height;
+
+  // 컨테이너(=SVG overlay 원점) 기준 절대 좌표
+  return {
+    x: (rCanvas.left - rContainer.left) + pt.x * fx,
+    y: (rCanvas.top  - rContainer.top)  + pt.y * fy,
+  };
 };
 
+// 드래그 중 임시선 좌표 (null-safe)
+const screenStart = computed(() => toScreen(ruler.start))
+const screenEnd   = computed(() => toScreen(ruler.end))
 
+// ✅ v-for에 쓸, 타입이 확실한 배열
+const measurements = computed<Measurement[]>(() => ruler.measurements.value);
 defineExpose<{ onResetClick: () => void }>({ onResetClick})
 
 // 🔸 헤더에서 triggerReset()이 호출될 때마다 실행
@@ -246,21 +301,45 @@ onMounted(() => {
 
 <template>
 
-    <div
-      class="viewer-main-area"
-      ref="container"
-      @mousedown="handleMouseDown"
-      @mousemove="handleMouseMove"
-      @mouseup="handleMouseUp"
-      @mouseleave="handleMouseUp"
-      @contextmenu.prevent
-  >
-      <canvas 
-      ref="imageCanvas" 
-      class="image-canvas"
-      :style="canvasStyle"
-    ></canvas>
+<div
+  class="viewer-main-area"
+  @mousedown="handleMouseDown"
+  @mousemove="handleMouseMove"
+  @mouseup="handleMouseUp"
+  @mouseleave="handleMouseLeave"
+  @contextmenu.prevent="handleContextMenu"
+>
+  <canvas ref="imageCanvas" class="image-canvas" :style="canvasStyle"></canvas>
 
+<svg class="ruler-overlay" v-if="props.currentFile" :width="'100%'" :height="'100%'">
+  <!-- 드래그 중 임시 선 -->
+  <template v-if="screenStart && screenEnd">
+    <line
+      :x1="screenStart.x" :y1="screenStart.y"
+      :x2="screenEnd.x"   :y2="screenEnd.y"
+      stroke="deepskyblue" stroke-width="2"
+    />
+  </template>
+
+  <!-- 확정 측정들 -->
+  <g v-for="(m, i) in measurements" :key="i">
+    <line
+      :x1="toScreen(m.start)!.x" :y1="toScreen(m.start)!.y"
+      :x2="toScreen(m.end)!.x"   :y2="toScreen(m.end)!.y"
+      stroke="orange" stroke-width="2"
+    />
+    <circle :cx="toScreen(m.start)!.x" :cy="toScreen(m.start)!.y" r="3" fill="orange"/>
+    <circle :cx="toScreen(m.end)!.x"   :cy="toScreen(m.end)!.y"   r="3" fill="orange"/>
+
+    <text
+      :x="(toScreen(m.start)!.x + toScreen(m.end)!.x)/2 + 6"
+      :y="(toScreen(m.start)!.y + toScreen(m.end)!.y)/2 - 6"
+      font-size="12" fill="white" stroke="black" stroke-width="0.5"
+    >
+      {{ ruler.format(m.lengthPx, m.lengthMm) }}
+    </text>
+  </g>
+</svg>
     <div class="voi-hud">
       W: {{ Math.round(windowState.width) }}
       &nbsp;&nbsp;L: {{ Math.round(windowState.center) }}
@@ -374,5 +453,15 @@ onMounted(() => {
   user-select: none;
   pointer-events: none; /* HUD가 드래그/줌 방해하지 않도록 */
   letter-spacing: 0.2px;
+}
+
+.viewer-main-area {
+  position: relative;
+}
+.ruler-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2; /* 👈 캔버스(z-index:1) 위로 */
 }
 </style>

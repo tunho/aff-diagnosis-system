@@ -1,4 +1,3 @@
-// stores/ui.ts
 import { defineStore } from 'pinia'
 
 

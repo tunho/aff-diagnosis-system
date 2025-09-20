@@ -68,15 +68,12 @@ import {ref, onMounted, computed, watch, nextTick, onUnmounted} from 'vue';
 import ViewerSidebar from '../../components/ViewerSidebar.vue';
 import ViewerCanvas from '../../components/ViewerCanvas.vue';
 import BaseView from "../BaseView.vue";
-import axios from 'axios'; // 추가
 import { useUiStore, type MouseTool } from '../../stores/ui'
 import AppHeader from "../../components/header/AppHeader.vue";
 import { parseDicomFile} from '../../lib/dicom/parse';
 import type {UploadedFile} from "../../types/index"
 import { readFileAsArrayBuffer } from '../../lib/file/readers';
 import { getUploadableFile, uploadPredict } from '../../services/predictUploader';
-
-// --- 타입 정의 ---
 
 
 // --- 반응형 상태 변수들 ---
@@ -208,38 +205,6 @@ const selectFile = (index: number) => {
 // 백엔드로 파일 전송 
 const isResultReady = ref(false);  // 백엔드 처리 완료 여부
 
-// 공용: ImageData -> File (PNG/JPEG)
-const imageDataToFile = (
-  img: ImageData,
-  filename = 'frame.png',
-  type: 'image/png' | 'image/jpeg' = 'image/png',
-  quality?: number
-): Promise<File>  => {
-  return new Promise((resolve, reject) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = img.width;
-    canvas.height = img.height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return reject(new Error('Canvas 2D context not available'));
-    ctx.putImageData(img, 0, 0);
-
-    canvas.toBlob((blob) => {
-      if (!blob) return reject(new Error('이미지 변환 실패'));
-      resolve(new File([blob], filename, { type }));
-    }, type, quality);
-  });
-}
-// Blob을 File로 보장(파일명이 없으면 추정)
-function asFile(b: Blob, fallbackName = 'upload.png'): File {
-  if (b instanceof File) return b;
-  const inferred = b.type?.includes('jpeg') ? 'jpg'
-                 : b.type?.includes('png') ? 'png'
-                 : 'png';
-  const name = /\.[a-z0-9]+$/i.test(fallbackName) ? fallbackName : `${fallbackName}.${inferred}`;
-  const type = b.type || (inferred === 'jpg' ? 'image/jpeg' : 'image/png');
-  return new File([b], name, { type });
-}
-
 // 백엔드 전송
 const API_BASE_URL = 'http://localhost:8000';
 
@@ -310,14 +275,6 @@ const toggleImage = async () => {
     isShowingResultImage.value = !(isShowingResultImage.value);
   }
 };
-// --- DICOM 파일 파싱 및 렌더링 ---
-function getDicomNumber(tag: any, defaultValue: number): number {
-  if (!tag || tag.value == null) return defaultValue;
-  let val = tag.value;
-  if (Array.isArray(val)) val = val[0];
-  const num = Number(val);
-  return isNaN(num) ? defaultValue : num;
-}
 
 
 // --- 파일 또는 DICOM 프레임 내비게이션 ---
