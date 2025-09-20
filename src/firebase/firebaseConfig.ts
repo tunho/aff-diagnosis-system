@@ -5,14 +5,14 @@
 // Your web app's Firebase configuration
 // For Firebase JS SDK v7.20.0 and later, measurementId is optional
 const firebaseConfig = {
-  apiKey: "AIzaSyAc6WhOgygE0pCUvZKHZaFG_lmNUSsR8UQ",
-  authDomain: "diagnosis-system-abb30.firebaseapp.com",
-  projectId: "diagnosis-system-abb30",
-  storageBucket: "diagnosis-system-abb30.firebasestorage.app",
-  messagingSenderId: "932912275709",
-  appId: "1:932912275709:web:5c3429ad00fc4484825e94",
-  measurementId: "G-5PXYY442XF"
+    apiKey: "AIzaSyBfSd5fKR5QozP812icXMqD6R0kVZU3pak",
+    authDomain: "jbnu-orth-diagnosis.firebaseapp.com",
+    projectId: "jbnu-orth-diagnosis",
+    storageBucket: "jbnu-orth-diagnosis.firebasestorage.app",
+    messagingSenderId: "723567197721",
+    appId: "1:723567197721:web:3c917d83bb24db1bb53488",
+    measurementId: "G-3LETEFBSJP"
 };
 
-// Initialize Firebase
+
 export default firebaseConfig
