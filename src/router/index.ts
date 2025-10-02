@@ -31,7 +31,7 @@ const router = createRouter({
 
 
 // 전역 네비게이션 가드 (미들웨어)
-router.beforeEach(async (to, from, next) => {
+router.beforeEach(async (to, _from, next) => {
     const authStore = useAuthStore();
 
     if (authStore.isLoading) {

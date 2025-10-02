@@ -68,7 +68,6 @@ type CanvasExposed = {
 const props = defineProps<{
   canvas: { value: CanvasExposed | null } // 부모에서 ref 그대로 넘김
 }>()
-const emit = defineEmits<{ (e:'close'): void }>()
 
 const previewUrl = ref<string>('')
 const format = ref<'png'|'jpeg'>('png')

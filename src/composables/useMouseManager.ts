@@ -99,7 +99,7 @@ export const useMouseManager = ({ canvasRef, activeTool, transform, ruler }: Arg
         case 'zoom':
           if (canvasRef.value) {
             const rect = canvasRef.value.getBoundingClientRect()
-            const delta = 1 + dy * 0.005
+            const delta = 1 + dy * 0.002
             const mx = e.clientX - rect.left
             const my = e.clientY - rect.top
             transform.zoom(delta, mx, my)
@@ -112,7 +112,7 @@ export const useMouseManager = ({ canvasRef, activeTool, transform, ruler }: Arg
 
     if (state.value.isRightDragging && canvasRef.value) {
       const rect = canvasRef.value.getBoundingClientRect()
-      const delta = 1 + dy * 0.005
+      const delta = 1 + dy * 0.002
       const mx = e.clientX - rect.left
       const my = e.clientY - rect.top
       transform.zoom(delta, mx, my)
@@ -155,3 +155,6 @@ export const useMouseManager = ({ canvasRef, activeTool, transform, ruler }: Arg
 
   return { handleMouseDown, handleMouseMove, handleMouseUp, handleMouseLeave, handleContextMenu }
 }
+
+
+

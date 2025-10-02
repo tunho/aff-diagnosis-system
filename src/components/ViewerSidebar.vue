@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref, onMounted, computed, watch, nextTick, onUnmounted} from 'vue'; // onUnmounted 추가
+import {ref, computed, watch, nextTick} from 'vue'; // onUnmounted 추가
 import type { UploadedFile } from '../types/index.ts'; 
 
 // 1. 부모로부터 받을 데이터(Props) 정의
@@ -34,7 +34,7 @@ const formatBytes = (bytes: number, decimals = 2) => {
 
 
 const fileListScrollContainer = ref<HTMLDivElement | null>(null);
-watch(() => props.currentFileIndex, (newIndex) => {
+watch(() => props.currentFileIndex, () => {
   nextTick(() => {
     if (fileListScrollContainer.value) {
       // 스크롤 로직 구현
@@ -121,8 +121,9 @@ const buttonLabel = computed(() => props.isShowingResultImage ? '원본 보기' 
             </button>
               <!-- 결과 출력 위치  -->
               <div>
-                <p>Image type: {{ currentFile?.result?.imgType || 'N/A' }}</p>
-                <p>Detected AFFs: {{ currentFile?.result?.affCount ?? 'N/A' }}</p>
+<p class="image-type">Image type: {{ currentFile?.result?.imgType || 'N/A' }}</p>
+<p class="detected-aff">Detected AFFs: {{ currentFile?.result?.affCount ?? 'N/A' }}</p>
+
               <!-- 부위 확인 버튼 -->
               <div>
         </div>
@@ -347,4 +348,17 @@ const buttonLabel = computed(() => props.isShowingResultImage ? '원본 보기' 
   height: 20px;
   fill: currentColor;
 }
+
+
+.image-type {
+  color: orange;
+  font-weight: bold; /* 강조하고 싶다면 */
+}
+
+.detected-aff {
+  color: orange;
+  font-weight: bold; /* 강조하고 싶다면 */
+}
+
+
 </style>

@@ -14,7 +14,7 @@ export async function getUploadableFile(
   frameIdx: number
 ): Promise<File> {
   const original = asFile(cf.file, cf.info.name || 'upload.png');
-  const name = original.name || 'upload.png';
+  const name = original.name || 'upload.png';  
   const ext = name.split('.').pop()?.toLowerCase() || '';
   const mime = (original.type || '').toLowerCase();
 

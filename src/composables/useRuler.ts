@@ -1,5 +1,5 @@
 // composables/useRuler.ts
-import { ref, computed } from 'vue'
+import { ref, computed, watch, type Ref } from 'vue'
 
 export type Point = { x: number; y: number }
 export type Spacing = { row: number; col: number; unit: 'mm'|'px' }
@@ -9,7 +9,21 @@ export type DragHandle = 'segment' | 'start' | 'end'
 type Options = {
   toImagePoint: (e: MouseEvent) => Point
   getSpacing: () => Spacing
+  /** 🔸 파일/프레임을 구분하는 키. 주면 자동 저장/복원. 안 주면 캐시 기능 꺼짐 */
+  keyRef?: Ref<string | null | undefined>
 }
+
+/** 🔸 키별 측정값 버킷(모듈 스코프) */
+const buckets = new Map<string, Measurement[]>()
+
+/** 깊은 복사(참조 공유 방지) */
+const clone = (arr: Measurement[]) =>
+  arr.map(m => ({
+    start: { ...m.start },
+    end:   { ...m.end },
+    lengthPx: m.lengthPx,
+    lengthMm: m.lengthMm
+  }))
 
 export const useRuler = (opts: Options)=> {
   const measurements = ref<Measurement[]>([])
@@ -54,35 +68,31 @@ export const useRuler = (opts: Options)=> {
   // ---- 생성 흐름
   const isDrawing = () => !!start.value && !!end.value
 
-  // ✅ 헬퍼
-const appendMeasurement = (m: Measurement) => {
-  // push 대신 새 배열로 재할당 → 반응성 100% 보장
-  measurements.value = [...measurements.value, m];
-};
+  // ✅ 헬퍼 (반응성 유지 위해 새 배열로 재할당)
+  const appendMeasurement = (m: Measurement) => {
+    measurements.value = [...measurements.value, m]
+  }
 
-const finalizeIfDrawing = () => {
-  if (!start.value || !end.value) return false;
-  const dx = end.value.x - start.value.x;
-  const dy = end.value.y - start.value.y;
-  const lengthPx = Math.hypot(dx, dy);
-  const { row, col, unit } = opts.getSpacing();
-  const lengthMm = unit === 'mm' ? Math.hypot(dx * col, dy * row) : undefined;
+  const finalizeIfDrawing = () => {
+    if (!start.value || !end.value) return false
+    const dx = end.value.x - start.value.x
+    const dy = end.value.y - start.value.y
+    const lengthPx = Math.hypot(dx, dy)
+    const { row, col, unit } = opts.getSpacing()
+    const lengthMm = unit === 'mm' ? Math.hypot(dx * col, dy * row) : undefined
 
-  const newM: Measurement = {
-    start: { ...start.value },
-    end:   { ...end.value },
-    lengthPx,
-    lengthMm,
-  };
+    const newM: Measurement = {
+      start: { ...start.value },
+      end:   { ...end.value },
+      lengthPx,
+      lengthMm,
+    }
 
-  appendMeasurement(newM);   // 🔁 여기!
-  start.value = null;
-  end.value = null;
-  return true;
-};
-
-// onMouseUp에서도 동일하게 finalizeIfDrawing()만 호출하도록 유지
-
+    appendMeasurement(newM)
+    start.value = null
+    end.value = null
+    return true
+  }
 
   const onMouseDown = (e: MouseEvent) => {
     if (e.button !== 0) return
@@ -108,7 +118,7 @@ const finalizeIfDrawing = () => {
     }
   }
 
-  // ---- 이동 흐름 (기존 유지)
+  // ---- 이동 흐름
   const dragState = ref<{
     index: number
     mode: DragHandle
@@ -140,10 +150,45 @@ const finalizeIfDrawing = () => {
   }
   const endMove = () => { dragState.value = null }
 
+  // ===== 🔸🔸 캐시(키 기반 자동 저장/복원) 🔸🔸 =====
+  // 1) 키가 바뀌면: 이전 키 저장 → 새 키 로드
+  watch(() => opts.keyRef?.value, (key, prev) => {
+    if (prev) {
+      // 떠나기 전 저장
+      buckets.set(prev, clone(measurements.value))
+    }
+    // 진행 중 드로잉은 취소
+    start.value = null
+    end.value = null
+
+    if (key) {
+      const saved = buckets.get(key)
+      measurements.value = saved ? clone(saved) : []
+    } else {
+      measurements.value = []
+    }
+  }, { immediate: true })
+
+  // 2) 측정치 변경되면 현재 키 버킷에 즉시 반영 (깊은 감시)
+  watch(measurements, (list) => {
+    const key = opts.keyRef?.value
+    if (!key) return
+    buckets.set(key, clone(list))
+  }, { deep: true })
+
+  // (선택) 현재 키 버킷을 비우고 싶을 때 호출할 수 있는 헬퍼
+  const clearForCurrentKey = () => {
+    const key = opts.keyRef?.value
+    measurements.value = []
+    if (key) buckets.set(key, [])
+  }
+
   return {
     measurements, start, end, tempLengthPx, tempLengthMm,
     onMouseDown, onMouseMove, onMouseUp, clear, format, formatDual,
     removeAt, beginMove, moveDrag, endMove,
     finalizeIfDrawing, isDrawing,
+    /** optional */
+    clearForCurrentKey,
   }
 }

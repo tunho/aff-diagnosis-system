@@ -64,7 +64,7 @@
   </BaseView>
 </template>
 <script setup lang="ts">
-import {ref, onMounted, computed, watch, nextTick, onUnmounted} from 'vue';
+import {ref, onMounted, computed, watch, onUnmounted} from 'vue';
 import ViewerSidebar from '../../components/ViewerSidebar.vue';
 import ViewerCanvas from '../../components/ViewerCanvas.vue';
 import BaseView from "../BaseView.vue";
@@ -76,45 +76,34 @@ import { readFileAsArrayBuffer } from '../../lib/file/readers';
 import { getUploadableFile, uploadPredict } from '../../services/predictUploader';
 
 
-// --- 반응형 상태 변수들 ---
-const isDragging = ref(false);
-const isLoading = ref(false);
-const fileInput = ref<HTMLInputElement | null>(null);
-//const imageCanvas = ref<HTMLCanvasElement | null>(null);
+const isDragging = ref(false); // 마우스로 파일 끌었을 때
+const isLoading = ref(false);  // 파일 선택 후 이미지로 띄울 때 랜더링 중
+const fileInput = ref<HTMLInputElement | null>(null); // 파일 삽입 시 내부적인 파일 인풋
+const uploadedFiles = ref<UploadedFile[]>([]); // 처리된 파일
+const currentFileIndex = ref<number | null>(null); // 현재 표시 중인 파일 인덱스
 
-const uploadedFiles = ref<UploadedFile[]>([]);
-const currentFileIndex = ref<number | null>(null);
-
-// 현재 활성화된 파일의 정보 (computed 속성으로 접근)
 const currentFile = computed(() => {
   if (currentFileIndex.value !== null && uploadedFiles.value[currentFileIndex.value]) {
     return uploadedFiles.value[currentFileIndex.value];
   }
   return null;
-});
-
-const currentFileType = computed(() => currentFile.value?.type || null);
-const fileInfo = computed(() => currentFile.value?.info || null);
-const dicomTags = computed(() => currentFile.value?.dicomTags || {});
-const dicomImageFrames = computed(() => currentFile.value?.dicomImageFrames || []);
+}); // 현재 표시되는 파일 
+const currentFileType = computed(() => currentFile.value?.type || null); // dicom or jpg/png 
+const fileInfo = computed(() => currentFile.value?.info || null); // 파일 정보
+const dicomTags = computed(() => currentFile.value?.dicomTags || {}); // 파일 정보
+const dicomImageFrames = computed(() => currentFile.value?.dicomImageFrames || []); // 파일 정보
 const currentDicomFrame = ref(0); // 현재 DICOM 파일 내의 프레임 인덱스
 const totalDicomFrames = computed(() => dicomImageFrames.value.length); // 현재 DICOM 파일의 총 프레임 수
+const currentFileDisplayIndex = computed(() => currentFileIndex.value !== null ? currentFileIndex.value + 1 : 0 ); // 표시되는 파일 인덱스
+const totalUploadedFiles = computed(() => uploadedFiles.value.length); // 업로드된 전체 파일 개수
 
-// 현재 표시되는 파일의 (1부터 시작하는) 인덱스
-const currentFileDisplayIndex = computed(() =>
-                                             currentFileIndex.value !== null ? currentFileIndex.value + 1 : 0
-);
-// 업로드된 전체 파일 개수
-const totalUploadedFiles = computed(() => uploadedFiles.value.length);
-
-// --- 드래그 앤 드롭 이벤트 핸들러 ---
-const onDragOver = (event: DragEvent) => {
+const onDragOver = () => {
   isDragging.value = true;
-};
+}; // 파일 드래그로 올리 시 화면에 마우스
 
-const onDragLeave = (event: DragEvent) => {
-  isDragging.value = false;
-};
+const onDragLeave = () => {
+  isDragging.value = false; 
+}; // 화면을 나갔을 때
 
 const onDrop = async (event: DragEvent) => {
   isDragging.value = false;
@@ -122,21 +111,21 @@ const onDrop = async (event: DragEvent) => {
   if (files && files.length > 0) {
     await handleFiles(Array.from(files));
   }
-};
+}; // 마우스 놨을 때
 
 const onFileChange = async (event: Event) => {
   const input = event.target as HTMLInputElement;
   if (input.files && input.files.length > 0) {
     await handleFiles(Array.from(input.files));
   }
-};
+}; // 파일 선택 버튼 -> 파일 선택으로 파일 올릴 떄
 
 const triggerFileInput = () => {
   if(fileInput && fileInput.value) {
     fileInput.value.click();
     resetViewer();
   }
-};
+}; // 파일 선택 버튼 클릭 시 파일 선택창 화면 띄어줌
 
 // --- 파일 처리 로직 (다중 파일 처리) ---
 const handleFiles = async (files: File[]) => {
@@ -198,7 +187,7 @@ const selectFile = (index: number) => {
 
   // 역할 축소: 오직 상태(index) 변경만 책임집니다.
   currentFileIndex.value = index;
-  currentDicomFrame.value = 0; 
+  currentDicomFrame.value = 0; // dicom 0으로 시작 
   isShowingResultImage.value = false;
 };
 
@@ -206,28 +195,49 @@ const selectFile = (index: number) => {
 const isResultReady = ref(false);  // 백엔드 처리 완료 여부
 
 // 백엔드 전송
-const API_BASE_URL = 'http://localhost:8000';
+const API_BASE_URL = '/api';
+
+const analyzeSeq = ref(0)
+
 
 const uploadFileToBackend = async (): Promise<void> => {
-  if (!currentFile.value) return;
+  const target = currentFile.value   // 🔴 지금 시점의 파일 객체를 고정
+  if (!target) return
+  const mySeq = ++analyzeSeq.value   // 🔴 요청 토큰
 
-  isResultReady.value = false;
+  // 현재 보고 있는 파일이 target일 때만 UI 갱신
+  if (currentFile.value === target) {
+    isResultReady.value = false
+  }
+
   try {
-    const fileToSend = await getUploadableFile(currentFile.value, currentDicomFrame.value);
-    const res = await uploadPredict(fileToSend, API_BASE_URL);
+    const fileToSend = await getUploadableFile(target, currentDicomFrame.value)
+    const res = await uploadPredict(fileToSend, API_BASE_URL)
 
-    currentFile.value.result = {
+    // 최신 요청이 아닐 경우 무시
+    if (mySeq !== analyzeSeq.value) return
+
+    // 🔒 target 객체에만 결과 저장
+    target.result = {
       imgType: res.imgtype,
       affCount: res.aff_count,
-      resultImageUrl: res.result_image ? `${API_BASE_URL}/${res.result_image}` : '',
-    };
+      resultImageUrl: res.result_image ? `data:image/jpeg;base64,${res.result_image}` : '',
+    }
+
+    // 여전히 target을 보고 있을 때만 UI 플래그 켜기
+    if (currentFile.value === target) {
+      isResultReady.value = true
+      // 필요 시 emit('update:isShowingResultImage', true)
+    }
   } catch (error) {
-    console.error('업로드 실패:', error);
-    alert('업로드 중 오류가 발생했습니다.');
-  } finally {
-    isResultReady.value = true;
+    console.error('업로드 실패:', error)
+    if (currentFile.value === target) {
+      isResultReady.value = true
+      alert('업로드 중 오류가 발생했습니다.')
+    }
   }
-};
+}
+
 
 const removeFile = (index: number) => {
   if (confirm(`"${uploadedFiles.value[index].info.name}" 파일을 목록에서 제거하시겠습니까?`)) {
@@ -237,7 +247,7 @@ const removeFile = (index: number) => {
     } else if (currentFileIndex.value === index) {
       // 현재 선택된 파일이 제거되면, 새롭게 첫 번째 파일로 이동하거나 (남은 파일이 있다면)
       // 또는 남은 파일 중 가장 가까운 파일로 이동 (여기서는 0번 인덱스로 단순화)
-      selectFile(0);
+     currentFileIndex.value = index
     } else if (currentFileIndex.value !== null && currentFileIndex.value > index) {
       // 제거된 파일보다 뒤에 있는 파일을 보고 있었다면 인덱스 조정
       currentFileIndex.value--;
@@ -298,8 +308,6 @@ const nextFile = async () => {
   }
 };
 
-// DICOM 프레임 렌더링
-
 // 뷰어 초기화
 const resetViewer = () => {
   // 1. 핵심 데이터(상태)를 초기화합니다.
@@ -345,6 +353,8 @@ const onHeaderReset = () => {
 }
 
 
+
+// 파일 존재에 따른 헤더버튼 show 여부 
 watch(uploadedFiles, (newFiles) => {
   
   if (newFiles.length > 0) {
@@ -353,7 +363,7 @@ watch(uploadedFiles, (newFiles) => {
     uiStore.hideHeaderButtonTray()
   }
 }, { deep: true })
-
+// {deep:true} -> 배열 내부 변경도 감지
 
 
 // --- 라이프사이클 훅 ---

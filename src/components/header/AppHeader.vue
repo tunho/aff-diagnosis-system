@@ -50,13 +50,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
-import { useRouter, useRoute } from 'vue-router';
+import { useRouter} from 'vue-router';
 import { signOut } from 'firebase/auth';
 import {useAuthStore} from "../../stores/auth.ts";
 import {auth} from "../../firebase";
 import { useUiStore } from '../../stores/ui'
-import type {HeaderButton, MouseTool} from '../../stores/ui';
+import type {MouseTool} from '../../stores/ui';
 
 const emit = defineEmits<{
   (e: 'tool-click', id: MouseTool): void
@@ -66,22 +65,7 @@ const emit = defineEmits<{
 const uiStore = useUiStore()
 const authStore = useAuthStore();
 const router = useRouter();
-const route = useRoute();
 
-// 현재 라우트의 이름을 기반으로 모듈 이름 표시
-const currentModuleName = computed(() => {
-  if (route.meta.moduleName) {
-    return route.meta.moduleName;
-  }
-  // 라우트 이름이 영문일 경우 한글로 매핑하거나, 기본값 설정
-  switch (route.name) {
-    case 'Home': return '홈';
-    case 'Login': return '로그인';
-    case 'Admin': return '관리자 대시보드';
-    case 'Dashboard': return '내 대시보드';
-    default: return '알 수 없는 모듈';
-  }
-});
 
 const logout = async () => {
   try {

@@ -11,7 +11,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue';
 import {useAuthStore} from "./stores/auth.ts";
-import AppHeader from "./components/header/AppHeader.vue";
+
 
 const authStore = useAuthStore();
 
