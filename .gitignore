@@ -1,0 +1,20 @@
+# 모델 가중치 (연구실 자산 — 절대 커밋 금지)
+*.pth
+*.pt
+backend/model/
+# 환자 의료영상 (개인정보 — 절대 커밋 금지)
+backend/app/static/
+*.dcm
+# 의존성/빌드
+node_modules/
+dist/
+__pycache__/
+*.pyc
+venv/
+.venv/
+# 환경
+.env
+.env.*
+# OS/IDE
+.DS_Store
+.idea/
