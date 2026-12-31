@@ -26,7 +26,11 @@ async def predict_image(file: UploadFile = File(...)):
         tmp.write(contents)
         tmp_path = tmp.name
 
-    study = Study(filepath=tmp_path)
+    # Study가 영상을 메모리로 읽으므로 임시 파일은 바로 지운다 (환자 영상이 서버에 남지 않도록)
+    try:
+        study = Study(filepath=tmp_path)
+    finally:
+        os.remove(tmp_path)
 
     # 1. 이미지 타입 분류
     imgtype = None
@@ -50,7 +54,7 @@ async def predict_image(file: UploadFile = File(...)):
 
     # 3. AFF detect
     dets = []
-    result_filename = None
+    result_image_b64 = None
     if 'aff_det' in models:
         model = models['aff_det']
         dets = study.detect_aff(model)
